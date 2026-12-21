@@ -198,6 +198,7 @@ dependencies = [
  "engine",
  "postcard",
  "protocol",
+ "serde_json",
 ]
 
 [[package]]

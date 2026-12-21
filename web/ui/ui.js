@@ -1,10 +1,10 @@
-/* ShardMesh UI — real data only. Every value below comes from the node's
-   /api/invoke endpoints (the GGUF engine + session layer). No mock content. */
+/* ShardMesh UI — real data only. Every value comes from the node API.
+   Roles: conductor ("Run the show") and helper ("Lend a hand"). */
 'use strict';
 
 const App = (() => {
 
-  // ---------- theme: real dynamic color from Material Color Utilities ----------
+  // ---------- theme: real dynamic color (Material Color Utilities / Pixel Monet) ----------
   const SEED = '#0B57D0';
 
   function applyTheme() {
@@ -45,9 +45,11 @@ const App = (() => {
 
   // ---------- helpers ----------
   const $ = (id) => document.getElementById(id);
-  function show(id) { $(id).classList.remove('hidden'); }
-  function hide(id) { $(id).classList.add('hidden'); }
-  function txt(id, v) { $(id).textContent = v; }
+  function show(id) { const el = $(id); if (el) el.classList.remove('hidden'); }
+  function hide(id) { const el = $(id); if (el) el.classList.add('hidden'); }
+  function txt(id, v) { const el = $(id); if (el) el.textContent = v; }
+  const shortTok = (t) => (t && t.length > 16 ? t.slice(0, 12) + '…' : t) || '—';
+  const mb = (n) => (n > 1e6 ? (n / 1e6).toFixed(1) + ' MB' : (n / 1e3).toFixed(0) + ' KB');
 
   function injectIconSymbols() {
     const defs = document.querySelector('svg[aria-hidden] defs');
@@ -78,107 +80,242 @@ const App = (() => {
     }
   }
 
-  const shortTok = (t) => (t && t.length > 16 ? t.slice(0, 12) + '…' : t) || '—';
+  // ---------- role ----------
+  function loadRole() {
+    try { return localStorage.getItem('shardmesh-role') || ''; } catch (e) { return ''; }
+  }
+  function saveRole(r) {
+    try { localStorage.setItem('shardmesh-role', r); } catch (e) { /* private mode */ }
+  }
+  const state = { role: loadRole(), token: '—' };
 
-  // ---------- state ----------
-  const state = { token: '—', status: null };
+  function chooseRole(role) {
+    state.role = role;
+    saveRole(role);
+    renderRole();
+    refreshAll();
+  }
 
-  // ---------- panels ----------
+  function renderRole() {
+    hide('onboarding'); hide('helperView'); hide('conductorView');
+    if (!state.role) {
+      show('onboarding');
+      $('roleChip').setAttribute('label', 'choose role');
+    } else if (state.role === 'helper') {
+      show('helperView');
+      $('roleChip').setAttribute('label', 'lending a hand');
+    } else {
+      show('conductorView');
+      $('roleChip').setAttribute('label', 'running the show');
+    }
+  }
+
+  // ---------- refresh loops ----------
   async function refreshAll() {
-    const [tok, status, net] = await Promise.all([
+    const [tok, status, net, mesh, tun] = await Promise.all([
       api('device.token'), api('node.status'), api('net.status'),
+      api('mesh.list'), api('tunnel.status'),
     ]);
     if (tok.value) {
       state.token = tok.value;
       txt('vToken', tok.value);
+      txt('helperToken', tok.value);
       drawQr('shardmesh:token:' + tok.value);
-      $('nodeChip').setAttribute('label', shortTok(tok.value));
     }
-    renderStatus(status);
     renderNet(net);
+    if (state.role === 'helper') refreshHelper();
+    if (state.role === 'conductor') {
+      renderMesh(mesh);
+      renderTunnel(tun);
+      renderStatus(status);
+      refreshEngines();
+    }
+  }
+
+  async function refreshHelper() {
+    const v = await api('volunteer.status');
+    if (!v || v.ok === false) return;
+    txt('helperStatus', v.connected ? 'joined a mesh' : (v.status || 'listening'));
+    txt('helperWork', v.has_shard ? `layers of the shared model (${v.layers} layers in hand)` : 'nothing yet');
+    txt('helperSteps', String(v.steps || 0));
+    const net = await api('net.status');
+    if (net && net.ip) txt('helperAddr', net.ip);
   }
 
   function renderStatus(st) {
-    state.status = st;
     if (!st || st.ok === false) return;
-    txt('hSession', st.session || 'not open');
+    txt('hSession', st.session ? st.session + ' · link :7780' : 'not open');
     if (st.model_loaded) {
       hide('modelEmpty'); show('modelInfo');
       txt('mName', st.model || '—');
       txt('mLicense', st.license || '—');
+    } else {
+      show('modelEmpty'); hide('modelInfo');
     }
-    const tbody = $('devTable').querySelector('tbody');
-    const peers = st.peers || [];
-    tbody.innerHTML = peers.map((p) => `
-      <tr><td><code>${shortTok(p.token)}</code></td>
-      <td>layers ${p.shard ? '· shard ' + p.shard : '—'}</td>
-      <td class="ok">${p.avg_ms ? p.avg_ms + ' ms avg' : 'ready'}</td></tr>`).join('');
-    if (peers.length) hide('meshEmpty');
   }
 
   function renderNet(n) {
     if (!n || n.ok === false) return;
     txt('nIp', n.ip || '—');
-    txt('nWifi', n.wifi ? 'wireless interface present' : 'wired / no wireless interface');
-    txt('nIfaces', (n.interfaces || []).join(', ') || '—');
+    txt('nWifi', n.wifi ? 'wireless present' : 'wired / none');
     $('netChip').setAttribute('label', (n.ip || 'offline') + (n.wifi ? ' · Wi-Fi' : ''));
-    $('netGuardText').textContent = n.ip === 'offline'
-      ? 'No uplink — offline hotspot mode works on the local network.'
-      : 'Online. LocalLink (TCP) works on this network; RemoteLink relay is next.';
+  }
+
+  const STATUS_BADGE = {
+    working: 'st-working', idle: 'st-idle', stale: 'st-stale', offline: 'st-offline',
+  };
+
+  function renderMesh(m) {
+    if (!m || m.ok === false) return;
+    const peers = m.peers || [];
+    $('devTable').querySelector('tbody').innerHTML = peers.map((p) => `
+      <tr>
+        <td><code>${shortTok(p.token)}</code></td>
+        <td>${p.token === state.token ? 'conductor' : 'helper'}</td>
+        <td><span class="badge ${STATUS_BADGE[p.status] || ''}">${p.status}</span></td>
+        <td>${p.connected ? (p.status === 'working' ? 'shard ' + p.shard + ' · ' + (p.avg_ms || '—') + ' ms' : p.avg_ms ? p.avg_ms + ' ms avg' : 'ready') : 'paired, not reachable'}</td>
+      </tr>`).join('');
+    if (peers.length) hide('meshEmpty'); else show('meshEmpty');
+  }
+
+  function renderTunnel(t) {
+    if (!t || t.ok === false) return;
+    txt('tunnelState', t.state || 'off');
+    if (t.url) {
+      $('tunnelUrl').innerHTML = `<a href="${t.url}" target="_blank" rel="noopener">${t.url}</a>`;
+    } else {
+      txt('tunnelUrl', '—');
+    }
+  }
+
+  // ---------- engines ----------
+  let engineTimer = null;
+  async function refreshEngines() {
+    const r = await api('engine.list');
+    if (!r || r.ok === false) return;
+    $('engineRows').innerHTML = (r.engines || []).map((e) => `
+      <div class="row ${e.id === r.selected ? 'row-selected' : ''}" onclick="App.selectEngine('${e.id}')">
+        <code>${e.name}</code>
+        <em>${e.id === r.selected ? 'selected' : (e.available ? 'tap to use' : 'not running here')}</em>
+      </div>`).join('');
+    if (!engineTimer) engineTimer = setInterval(refreshEngines, 15000);
+  }
+
+  async function selectEngine(id) {
+    const r = await api('engine.select', { id });
+    if (!r.ok) {
+      $('engineRows').insertAdjacentHTML('beforeend', `<div class="hint">${r.error}</div>`);
+      return;
+    }
+    refreshEngines();
+  }
+
+  // ---------- model ----------
+  async function searchModels() {
+    const q = $('searchQ').value.trim();
+    if (!q) return;
+    $('searchResults').innerHTML = '<div class="hint">searching Hugging Face…</div>';
+    const r = await api('models.search', { q });
+    if (!r.ok) { $('searchResults').innerHTML = `<div class="hint">search failed: ${r.error || '?'}</div>`; return; }
+    $('searchResults').innerHTML = (r.results || []).map((m) => `
+      <div class="row" onclick="App.showFiles('${m.repo}')">
+        <code>${m.repo}</code><em>${m.downloads.toLocaleString()} downloads</em>
+      </div>`).join('') || '<div class="hint">no GGUF models found</div>';
+  }
+
+  async function showFiles(repo) {
+    $('searchResults').innerHTML = '<div class="hint">listing files…</div>';
+    const r = await api('models.files', { repo });
+    if (!r.ok) { $('searchResults').innerHTML = `<div class="hint">list failed: ${r.error || '?'}</div>`; return; }
+    $('searchResults').innerHTML = (r.files || []).map((f) => `
+      <div class="row">
+        <code>${f.file}</code><em>${mb(f.size)}</em>
+        <md-filled-tonal-button onclick="App.downloadModel('${repo}','${f.file}',${f.size})">Get</md-filled-tonal-button>
+      </div>`).join('') || '<div class="hint">no .gguf files</div>';
+  }
+
+  let dlTimer = null;
+  async function downloadModel(repo, file, size) {
+    const r = await api('models.download', { repo, file, size });
+    if (!r.ok) { $('searchResults').innerHTML = `<div class="hint">download failed: ${r.error || '?'}</div>`; return; }
+    show('dlBox');
+    txt('dlName', file);
+    clearInterval(dlTimer);
+    dlTimer = setInterval(async () => {
+      const s = await api('models.download_status');
+      const pct = s.total ? Math.min(100, Math.round(100 * s.got / s.total)) : 0;
+      $('dlBar').style.width = pct + '%';
+      txt('dlPct', s.state === 'downloading' ? `${mb(s.got)} / ${mb(s.total)} (${pct}%)` : s.state);
+      if (s.state === 'done') {
+        clearInterval(dlTimer); hide('dlBox');
+        $('modelPath').value = s.path;
+        App.loadModel();
+      } else if (s.state === 'error') {
+        clearInterval(dlTimer);
+        txt('dlPct', 'download error: ' + (s.err || '?'));
+      }
+    }, 800);
   }
 
   async function loadModel() {
     const path = $('modelPath').value.trim();
     if (!path) return;
-    $('mName').textContent = 'loading…';
+    txt('mName', 'loading…');
     hide('modelEmpty'); show('modelInfo');
     const r = await api('model.load', { path });
     if (r.ok) {
       txt('mName', r.name);
       txt('mLicense', r.license);
       txt('mArch', `llama · ${r.layers} layers · d${r.d_model} · ${r.heads} heads (${r.kv_heads} KV) · ffn ${r.ffn} · vocab ${r.vocab}`);
-      txt('mBytes', (r.param_bytes / 1e6).toFixed(1) + ' MB (quantized)');
-      txt('mLoad', r.load_ms + ' ms');
+      txt('mBytes', (r.param_bytes / 1e6).toFixed(1) + ' MB in ' + r.load_ms + ' ms');
     } else {
       show('modelEmpty'); hide('modelInfo');
       $('modelEmpty').textContent = 'Load failed: ' + (r.error || 'unknown error');
     }
-  }
-
-  async function hostStart() {
-    const r = await api('host.start', { port: 7780 });
-    if (r.ok) {
-      txt('hSession', r.session + ' · TCP :7780');
-    } else {
-      txt('hSession', 'failed: ' + (r.error || '?'));
-    }
     refreshAll();
   }
 
-  async function distribute() {
-    const r = await api('host.distribute');
-    $('distResult').textContent = r.ok
-      ? `distributed: ${r.detail} · ${(r.transferred_bytes / 1e6).toFixed(1)} MB transferred in ${r.transfer_ms} ms`
-      : 'distribute failed: ' + (r.error || 'unknown error');
+  async function unloadModel() {
+    await api('model.unload');
+    show('modelEmpty'); hide('modelInfo');
+    $('modelEmpty').textContent = 'Model unloaded — memory freed.';
     refreshAll();
   }
 
+  // ---------- mesh ----------
+  async function pairDevice() {
+    const t = $('pairToken').value.trim();
+    if (!t) return;
+    await api('mesh.add', { token: t });
+    $('pairToken').value = '';
+    refreshAll();
+  }
+
+  async function autoConnect() {
+    $('autoSteps').innerHTML = '<div class="hint">running…</div>';
+    const r = await api('auto.connect');
+    const steps = r.steps || [];
+    $('autoSteps').innerHTML = steps.map((s) => `
+      <div class="step ${s.ok ? 'ok' : 'bad'}">
+        <svg class="ic ic-s" viewBox="0 0 24 24"><use href="#i-${s.ok ? 'check' : 'close'}"/></svg>
+        <b>${s.step}</b><span>${s.detail}</span><em>${s.ms} ms</em>
+      </div>`).join('') || `<div class="hint">${r.error || ''}</div>`;
+    $('distResult').textContent = r.ok ? 'layers split across the mesh' : '';
+    refreshAll();
+  }
+
+  // ---------- run ----------
   async function run() {
-    hide('runEmpty');
-    show('runResult');
+    hide('runEmpty'); show('runResult');
     $('genText').textContent = 'running…';
     const r = await api('host.run', {
       prompt: $('prompt').value,
       max_new_tokens: parseInt($('maxNew').value, 10) || 24,
       temperature: parseFloat($('temp').value) || 0,
     });
-    if (!r.ok) {
-      $('genText').textContent = 'run failed: ' + (r.error || 'unknown error');
-      return;
-    }
+    if (!r.ok) { $('genText').textContent = 'run failed: ' + (r.error || 'unknown error'); return; }
     $('genText').textContent = r.text;
-    txt('rTokens', `${r.prompt_tokens} prompt + ${r.generated_tokens} generated`);
-    txt('rTime', (r.latency_ms / 1000).toFixed(2) + ' s');
+    txt('rTokens', `${r.prompt_tokens} prompt + ${r.generated_tokens} generated · ${(r.latency_ms / 1000).toFixed(1)} s`);
     txt('rSpeed', r.ms_per_token + ' ms/token');
     txt('rDevice', r.device);
     const stages = r.stages || [];
@@ -192,7 +329,37 @@ const App = (() => {
     refreshAll();
   }
 
-  // ---------- real QR ----------
+  // ---------- planner ----------
+  async function plan() {
+    const goal = $('goal').value.trim() || 'split the model across all paired devices';
+    $('planOut').classList.remove('hidden');
+    $('planOut').textContent = 'planning (deterministic, temperature 0)…';
+    const r = await api('planner.plan', { goal });
+    if (r.ok) {
+      const p = r.plan || {};
+      $('planOut').innerHTML = `<b>${p.model || ''} · deterministic · temperature 0</b><br>` +
+        String(p.text || '').replace(/\n/g, '<br>');
+    } else {
+      $('planOut').textContent = 'planner failed: ' + (r.error || 'unknown error');
+    }
+  }
+
+  // ---------- tunnels ----------
+  async function tunnelStart() {
+    txt('tunnelState', 'starting…');
+    const r = await api('tunnel.start', { provider: $('tunnelProv').value });
+    if (!r.ok) { txt('tunnelState', 'failed: ' + (r.error || '?')); return; }
+    if (r.url) $('tunnelUrl').innerHTML = `<a href="${r.url}" target="_blank" rel="noopener">${r.url}</a>`;
+    txt('tunnelState', r.state || 'starting');
+    refreshAll();
+  }
+
+  async function tunnelStop() {
+    await api('tunnel.stop');
+    refreshAll();
+  }
+
+  // ---------- QR / clipboard ----------
   function drawQr(text) {
     const canvas = $('qrCanvas');
     if (!canvas || !window.qrcode) return;
@@ -221,6 +388,11 @@ const App = (() => {
     a.click();
   }
 
+  function copyToken() {
+    if (navigator.clipboard) navigator.clipboard.writeText(state.token);
+    txt('helperStatus', 'ID copied');
+  }
+
   function init() {
     injectIconSymbols();
     applyTheme();
@@ -229,10 +401,18 @@ const App = (() => {
       document.documentElement.dataset.theme = dark ? 'light' : 'dark';
       applyTheme();
     });
+    $('searchQ').addEventListener('keydown', (e) => { if (e.key === 'Enter') App.searchModels(); });
+    $('pairToken').addEventListener('keydown', (e) => { if (e.key === 'Enter') App.pairDevice(); });
+    renderRole();
     refreshAll();
+    setInterval(refreshAll, 5000);
   }
 
-  return { init, loadModel, hostStart, distribute, run, exportQr };
+  return {
+    init, chooseRole, loadModel, unloadModel, run, plan, exportQr, copyToken,
+    searchModels, showFiles, downloadModel, pairDevice, autoConnect,
+    selectEngine, tunnelStart, tunnelStop,
+  };
 })();
 
 window.App = App;

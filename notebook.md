@@ -108,3 +108,53 @@ real browsers unaffected.
 Verified end-to-end: model.load → host.start → volunteer joins → distribute (real
 56 MB tensor stream) → host.run distributed (2 nodes) with identical text to
 single-node. Server hosted live at :8877 for user review.
+
+## 2026-12-21 — Role-based experience: Conductor / Helper, engines, device liveness
+**Goal (user):** Pixel-style beginner UI — ask "orchestrator or volunteer?" up front
+(terms renamed), helper gets a permanent ID and runs in the background (never
+force-closed), conductor loads/unloads models, switches inference engines, and sees
+every device with live working/idle/stale status. Street-talk onboarding.
+
+**Terms chosen:** Conductor ("Run the show") and Helper ("Lend a hand") — user asked
+for better-sounding terms; these can be re-skinned later.
+
+**Backend (real):**
+- Onboarding role stored per device (UI localStorage; helper/conductor views).
+- `model.unload` — frees the model from RAM (hot-swap support).
+- `engine.list` / `engine.select` — three real engines: ShardMesh built-in
+  (distributed layer pipeline), **Ollama** (delegates to localhost:11434
+  /api/generate), **llama.cpp server** (localhost:8080 /completion). Availability
+  probed honestly ("not running here" when absent); `host.run` routes to the
+  selected engine.
+- Device liveness: Peer `last_seen`/`last_infer` timestamps → status badges
+  **working** (<15s since inference) / **idle** (connected, quiet) / **stale**
+  (>45s silent) / **offline** (paired, unreachable). mesh.list now lists every
+  paired device with status.
+- `volunteer.status` — the Helper's live view: connected, shard (layer range),
+  jobs done (steps).
+- Helper service = `--service`: zero-config background mode — LAN beacon discovery,
+  auto-rejoin, per-device permanent token (`--token-file`). Verified: helper
+  rejoined after conductor restarts with no commands; pairing enforcement rejects
+  unlisted tokens until `mesh.add`.
+- HF catalog (`models.search`/`files`/`download`) verified real: search returned
+  live repos (bartowski 221k downloads etc.); download fetched 88.2 MB to
+  models/; `?recursive=true` size corruption fixed by using the flat tree API.
+- **Cloudflare quick tunnel verified REAL end-to-end:** `tunnel.start cloudflared`
+  → public https URL → `/api/health` and `node.status` answered through the
+  internet. ngrok supported (needs user's authtoken, honest error otherwise).
+- Planner prompt switched to plain text (this SmolLM2 GGUF contains NO special
+  chat tokens — `<|system|>` etc. absent from the vocab; BPE special-matching was
+  added to tok.rs anyway for models that have them). Planner is deterministic
+  (temp 0) but the 135M model's plan text is weak — honest.
+
+**UI (Pixel/Material You):** onboarding with two big role cards; Helper view =
+giant permanent ID + QR + live "what I'm working on" + background-service reassurance;
+Conductor view = devices board with status badges (working/idle/stale/offline),
+model search+load+**unload**, engine picker, run, tunnels, automation planner in a
+details drawer. jsdom smoke drove the real flows (onboarding → helper → conductor →
+load/unload) against the live node; found+fixed localStorage SecurityError on
+opaque origins (also breaks private-mode browsers) — try/catch now.
+
+**Demo state:** conductor :8877 + helper :8878 running; helper working status
+verified live ("working · shard 1 · 158 ms" during inference; helper saw
+"shard ready: layers 15..30", 13 steps).

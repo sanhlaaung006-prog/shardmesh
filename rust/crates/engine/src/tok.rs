@@ -198,6 +198,13 @@ impl Tokenizer {
     pub fn encode(&self, text: &str) -> Vec<usize> {
         let mut ids = Vec::new();
         for word in self.pre_tokenize(text) {
+            // special/control tokens (e.g. <|system|>) map directly to their id
+            if word.starts_with('<') && word.ends_with('>') {
+                if let Some(&id) = self.token_to_id.get(&word) {
+                    ids.push(id);
+                    continue;
+                }
+            }
             ids.extend(self.bpe_word(&word));
         }
         ids

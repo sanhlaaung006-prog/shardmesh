@@ -23,6 +23,17 @@ fn jesc(s: &str) -> String {
     s.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
+pub fn device_token() -> String {
+    token::load_or_create(&token_path())
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
 /// Per-device token file (each node keeps its own permanent identity).
 static TOKEN_FILE: Mutex<String> = Mutex::new(String::new());
 pub fn set_token_file(path: &str) {
@@ -33,6 +44,326 @@ fn token_path() -> std::path::PathBuf {
     std::path::PathBuf::from(if t.is_empty() { "shardmesh-device.token" } else { &t })
 }
 
+// ================= orchestrator pairing: permanent-token allowlist =================
+// The orchestrator adds a volunteer's permanent token; volunteers run in the
+// background and join automatically (offline LAN discovery or internet relay).
+// mesh.json holds the allowlist — empty means open mesh (first-run convenience).
+
+const MESH_FILE: &str = "mesh.json";
+
+fn allow_get() -> Vec<String> {
+    std::fs::read(MESH_FILE)
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+fn allow_set(v: &[String]) {
+    if let Ok(b) = serde_json::to_vec(v) {
+        std::fs::write(MESH_FILE, b).ok();
+    }
+}
+pub fn mesh_add(token: &str) -> String {
+    let mut a = allow_get();
+    if !a.iter().any(|t| t == token) {
+        a.push(token.to_string());
+        allow_set(&a);
+    }
+    format!("{{\"ok\":true,\"allowlist\":{}}}", serde_json::to_string(&a).unwrap())
+}
+pub fn mesh_remove(token: &str) -> String {
+    let mut a = allow_get();
+    a.retain(|t| t != token);
+    allow_set(&a);
+    format!("{{\"ok\":true,\"allowlist\":{}}}", serde_json::to_string(&a).unwrap())
+}
+pub fn mesh_list() -> String {
+    let a = allow_get();
+    let now = now_ms();
+    let mut rows: Vec<String> = Vec::new();
+    {
+        let host = HOST.lock().unwrap().clone();
+        let mut seen: Vec<String> = Vec::new();
+        if let Some(h) = host {
+            for p in h.peers.lock().unwrap().iter() {
+                seen.push(p.token.clone());
+                let (tot, calls) = p.stage_ms.lock().map(|v| *v).unwrap_or((0, 0));
+                let last_seen = p.last_seen.load(std::sync::atomic::Ordering::Relaxed);
+                let last_infer = p.last_infer.load(std::sync::atomic::Ordering::Relaxed);
+                let status = if last_infer > 0 && now.saturating_sub(last_infer) < 15_000 {
+                    "working"
+                } else if now.saturating_sub(last_seen) > 45_000 {
+                    "stale"
+                } else {
+                    "idle"
+                };
+                rows.push(format!(
+                    "{{\"token\":\"{}\",\"shard\":{},\"avg_ms\":{},\"connected\":true,\"status\":\"{}\"}}",
+                    jesc(&p.token),
+                    p.shard,
+                    if calls > 0 { tot / calls as u128 } else { 0 },
+                    status
+                ));
+            }
+        }
+        // paired but not connected right now
+        for t in &a {
+            if !seen.contains(t) {
+                rows.push(format!(
+                    "{{\"token\":\"{}\",\"shard\":0,\"avg_ms\":0,\"connected\":false,\"status\":\"offline\"}}",
+                    jesc(t)
+                ));
+            }
+        }
+    }
+    format!(
+        "{{\"ok\":true,\"allowlist\":{},\"peers\":[{}],\"session\":\"{}\"}}",
+        serde_json::to_string(&a).unwrap(),
+        rows.join(","),
+        jesc(&SESSION.lock().unwrap().0)
+    )
+}
+
+/// Helper-side live status: is this device in the mesh, and is it doing work?
+pub fn volunteer_status() -> String {
+    let v = { VOL.lock().unwrap().clone() };
+    match v {
+        Some(vs) => {
+            let status = vs.status.lock().unwrap().clone();
+            let (has_shard, n_layers) = {
+                let s = vs.shard.lock().unwrap();
+                match s.as_ref() {
+                    Some(sh) => (true, sh.layers.len()),
+                    None => (false, 0),
+                }
+            };
+            let steps = vs.steps.load(std::sync::atomic::Ordering::Relaxed);
+            let connected = vs.connected.load(std::sync::atomic::Ordering::Relaxed);
+            format!(
+                "{{\"ok\":true,\"status\":\"{}\",\"token\":\"{}\",\"connected\":{},\"has_shard\":{},\"layers\":{},\"steps\":{}}}",
+                jesc(&status),
+                jesc(&vs.token),
+                connected,
+                has_shard,
+                n_layers,
+                steps
+            )
+        }
+        None => {
+            let t = token::load_or_create(&token_path());
+            format!(
+                "{{\"ok\":true,\"status\":\"service idle — listening\",\"token\":\"{}\",\"connected\":false,\"has_shard\":false,\"layers\":0,\"steps\":0}}",
+                jesc(&t)
+            )
+        }
+    }
+}
+
+/// Free the loaded model from memory (conductor can hot-swap models).
+pub fn model_unload() -> String {
+    let h = { HOST.lock().unwrap().clone() };
+    match h {
+        Some(hs) => {
+            *hs.model.lock().unwrap() = None;
+            *hs.tokenizer.lock().unwrap() = None;
+            *hs.model_name.lock().unwrap() = String::new();
+            "{\"ok\":true,\"note\":\"model freed from memory\"}".into()
+        }
+        None => "{\"ok\":true,\"note\":\"no model loaded\"}".into(),
+    }
+}
+
+// ================= LAN auto-discovery (no commands on volunteer devices) =================
+// Host: UDP broadcast beacon "SMH1|<tcp_port>|<session>" every 2 s.
+// Volunteer: listens on the discovery port and auto-dials any beacon it hears.
+
+pub const DISCOVERY_PORT: u16 = 7789;
+
+static BEACON_ON: Mutex<bool> = Mutex::new(false);
+
+pub fn discovery_start(host_port: u16) -> String {
+    let mut on = BEACON_ON.lock().unwrap();
+    if *on {
+        return "{\"ok\":true,\"beacon\":\"already running\"}".into();
+    }
+    *on = true;
+    drop(on);
+    thread::spawn(move || {
+        let sock = std::net::UdpSocket::bind("0.0.0.0:0").expect("beacon socket");
+        sock.set_broadcast(true).ok();
+        let msg = format!("SMH1|{}|{}", host_port, SESSION.lock().unwrap().0);
+        let dest = format!("255.255.255.255:{}", DISCOVERY_PORT);
+        loop {
+            sock.send_to(msg.as_bytes(), &dest).ok();
+            thread::sleep(std::time::Duration::from_secs(2));
+        }
+    });
+    "{\"ok\":true,\"beacon\":\"broadcasting\"}".into()
+}
+
+static DIALED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+fn start_redial(addr: String) {
+    {
+        let mut d = DIALED.lock().unwrap();
+        if d.contains(&addr) {
+            return;
+        }
+        d.push(addr.clone());
+    }
+    let vol = volunteer_state();
+    thread::spawn(move || {
+        loop {
+            match TcpStream::connect(&addr) {
+                Ok(stream) => {
+                    stream.set_read_timeout(Some(Duration::from_secs(7200))).ok();
+                    *vol.status.lock().unwrap() = format!("connected:{addr}");
+                    volunteer_loop(vol.clone(), stream);
+                    // connection ended (host restart, rejection, drop): allow
+                    // re-dial when the next beacon arrives.
+                    DIALED.lock().unwrap().retain(|a| a != &addr);
+                    return;
+                }
+                Err(e) => {
+                    *vol.status.lock().unwrap() = format!("dialing {addr}: {e}");
+                    thread::sleep(std::time::Duration::from_secs(2));
+                }
+            }
+        }
+    });
+}
+
+/// Volunteer background service: listen for host beacons and join automatically.
+pub fn volunteer_discover() -> String {
+    let vol = volunteer_state();
+    *vol.status.lock().unwrap() = format!("listening for host beacons on udp :{}", DISCOVERY_PORT);
+    thread::spawn(move || {
+        let sock = match std::net::UdpSocket::bind(("0.0.0.0", DISCOVERY_PORT)) {
+            Ok(s) => s,
+            Err(e) => {
+                *vol.status.lock().unwrap() = format!("discovery bind failed: {e}");
+                return;
+            }
+        };
+        let mut buf = [0u8; 256];
+        loop {
+            if let Ok((n, src)) = sock.recv_from(&mut buf) {
+                let msg = String::from_utf8_lossy(&buf[..n]).to_string();
+                let mut parts = msg.split('|');
+                if parts.next() == Some("SMH1") {
+                    if let Some(port) = parts.next().and_then(|p| p.parse::<u16>().ok()) {
+                        let addr = format!("{}:{}", src.ip(), port);
+                        start_redial(addr);
+                    }
+                }
+            }
+        }
+    });
+    "{\"ok\":true,\"mode\":\"discovery\"}".into()
+}
+
+// ================= automated multi-step connect =================
+pub fn auto_connect() -> String {
+    let t0 = std::time::Instant::now();
+    let mut steps: Vec<String> = Vec::new();
+    let mut step = |name: &str, ok: bool, detail: String, ms: u128| {
+        steps.push(format!(
+            "{{\"step\":\"{}\",\"ok\":{},\"detail\":\"{}\",\"ms\":{}}}",
+            name,
+            ok,
+            jesc(&detail),
+            ms
+        ));
+    };
+
+    // step 1: host link (listener + beacon) — started on demand
+    let s = std::time::Instant::now();
+    let st = status();
+    let listening = st.contains("\"port\":7780");
+    let r1 = if listening {
+        "{\"ok\":true}".to_string()
+    } else {
+        host_start(7780)
+    };
+    let ok1 = r1.contains("\"ok\":true");
+    step("host-link", ok1, if ok1 { "tcp :7780 open, beacon on".into() } else { r1.clone() }, s.elapsed().as_millis());
+
+    // step 2: wait for volunteers (discovery + redial is automatic)
+    let s = std::time::Instant::now();
+    let mut n = 0;
+    for _ in 0..50 {
+        n = peer_count();
+        if n > 0 {
+            break;
+        }
+        thread::sleep(std::time::Duration::from_millis(200));
+    }
+    step("discover", n > 0, format!("{n} volunteer(s) joined"), s.elapsed().as_millis());
+
+    // step 3: distribute layers
+    let s = std::time::Instant::now();
+    let r3 = if n > 0 { distribute() } else { "{\"ok\":false,\"error\":\"no devices connected\"}".to_string() };
+    let ok3 = r3.contains("\"ok\":true");
+    step("distribute", ok3, if ok3 { "layer shards streamed".into() } else { r3.clone() }, s.elapsed().as_millis());
+
+    // step 4: verify
+    let s = std::time::Instant::now();
+    let st = status();
+    let ok4 = ok3 && st.contains("peers");
+    step("verify", ok4, format!("mesh state captured, total {} ms", t0.elapsed().as_millis()), s.elapsed().as_millis());
+
+    format!(
+        "{{\"ok\":{},\"steps\":[{}],\"mesh\":{}}}",
+        ok3,
+        steps.join(","),
+        st
+    )
+}
+
+// ================= deterministic LLM in the loop =================
+// The loaded model (greedy, temperature 0) plans the orchestration steps.
+// Same mesh state -> same plan text.
+pub fn planner_plan(goal: &str) -> String {
+    let (loaded, model_name, n_layer) = {
+        let h = HOST.lock().unwrap().clone();
+        match h {
+            Some(hs) => {
+                let m = hs.model.lock().unwrap();
+                (
+                    m.is_some(),
+                    hs.model_name.lock().unwrap().clone(),
+                    m.as_ref().map(|m| m.cfg.n_layer).unwrap_or(0),
+                )
+            }
+            None => (false, String::new(), 0),
+        }
+    };
+    if !loaded {
+        return "{\"ok\":false,\"error\":\"no model loaded — load a GGUF first\"}".into();
+    }
+    let peers = peer_count();
+    // plain-text prompt (this model's GGUF has no special chat tokens);
+    // deterministic: greedy decode at temperature 0.
+    let prompt = format!(
+        "A plan for splitting an AI model's layers across devices.\n\
+         Model: {} with {} layers. Helpers online: {}. Goal: {}.\n\
+         Plan:\n1.",
+        model_name, n_layer, peers, goal
+    );
+    match run(&prompt, 56, 0.0) {
+        run_json if run_json.contains("\"ok\":true") => {
+            let mut v: serde_json::Value = serde_json::from_str(&run_json).unwrap_or_default();
+            if let Some(obj) = v.as_object_mut() {
+                obj.insert("model".into(), serde_json::Value::String(model_name));
+            }
+            format!(
+                "{{\"ok\":true,\"deterministic\":true,\"temperature\":0,\"plan\":{}}}",
+                v
+            )
+        }
+        e => format!("{{\"ok\":false,\"error\":\"planner failed: {}\"}}", jesc(&e)),
+    }
+}
+
 // ------------------------------------------------------------------ host side
 
 pub struct Peer {
@@ -40,6 +371,8 @@ pub struct Peer {
     pub shard: usize, // 1-based: this peer runs shard `shard`
     pub out: Mutex<TcpStream>,
     pub stage_ms: Mutex<(u128, u64)>, // total ms, calls
+    pub last_seen: AtomicU64,         // epoch ms — any frame
+    pub last_infer: AtomicU64,        // epoch ms — inference work done
 }
 
 pub struct HostState {
@@ -145,6 +478,7 @@ fn start_listener(host: Arc<HostState>, port: u16) -> String {
         }
     });
     *SESSION.lock().unwrap() = (session.clone(), port);
+    discovery_start(port); // background devices find us automatically
     format!("{{\"ok\":true,\"session\":\"{session}\",\"port\":{port},\"token\":\"{}\"}}", jesc(&token))
 }
 
@@ -153,6 +487,7 @@ static SESSION: Mutex<(String, u16)> = Mutex::new((String::new(), 0));
 fn peer_loop(host: Arc<HostState>, mut stream: TcpStream) {
     stream.set_read_timeout(Some(Duration::from_secs(7200))).ok();
     let mut my_shard: usize = 0;
+    let mut my_peer: Option<Arc<Peer>> = None;
     loop {
         let payload = match frame::read(&mut stream) {
             Ok(p) => p,
@@ -160,6 +495,15 @@ fn peer_loop(host: Arc<HostState>, mut stream: TcpStream) {
         };
         match decode(&payload) {
             Ok(Message::Hello { device_token, .. }) => {
+                // orchestrator pairing: only added tokens join (open mesh if list empty)
+                let allowed = allow_get();
+                if !allowed.is_empty() && !allowed.contains(&device_token) {
+                    let _ = frame::write(
+                        &mut stream,
+                        &encode(&Message::Error { message: "not paired with this orchestrator".into() }),
+                    );
+                    break;
+                }
                 let mut peers = host.peers.lock().unwrap();
                 my_shard = peers.len() + 1;
                 let n_parts = my_shard + 1;
@@ -172,19 +516,23 @@ fn peer_loop(host: Arc<HostState>, mut stream: TcpStream) {
                     .unwrap_or(32);
                 let per = n_layer / n_parts;
                 let lo = (my_shard - 1) * per;
-                let hi = if my_shard == n_parts - 1 { n_layer } else { my_shard * per };
+                let hi = if my_shard == n_parts - 1 { n_layer } else { my_shard * per } ;
                 let map = vec![ShardAssignment {
                     device_token: device_token.clone(),
                     shard_id: my_shard as u32,
                     layer_start: lo as u32,
                     layer_end: hi as u32,
                 }];
-                peers.push(Arc::new(Peer {
+                let peer = Arc::new(Peer {
                     token: device_token,
                     shard: my_shard,
                     out: Mutex::new(stream.try_clone().expect("clone peer stream")),
                     stage_ms: Mutex::new((0, 0)),
-                }));
+                    last_seen: AtomicU64::new(now_ms()),
+                    last_infer: AtomicU64::new(0),
+                });
+                peers.push(peer.clone());
+                my_peer = Some(peer);
                 drop(peers);
                 let _ = frame::write(&mut stream, &encode(&Message::HelloAck {
                     session_id: SESSION.lock().unwrap().0.clone(),
@@ -192,12 +540,24 @@ fn peer_loop(host: Arc<HostState>, mut stream: TcpStream) {
                 }));
             }
             Ok(Message::InferResp { sample_id, activations, .. }) => {
+                if let Some(p) = &my_peer {
+                    p.last_seen.store(now_ms(), std::sync::atomic::Ordering::Relaxed);
+                    p.last_infer.store(now_ms(), std::sync::atomic::Ordering::Relaxed);
+                }
                 host.pending.lock().unwrap().insert(sample_id, activations);
                 host.cv.notify_all();
             }
-            Ok(Message::Stats { .. }) | Ok(Message::Error { .. }) => {}
+            Ok(Message::Stats { .. }) | Ok(Message::Error { .. }) => {
+                if let Some(p) = &my_peer {
+                    p.last_seen.store(now_ms(), std::sync::atomic::Ordering::Relaxed);
+                }
+            }
             Ok(Message::Bye) | Err(_) => break,
-            Ok(_) => {}
+            Ok(_) => {
+                if let Some(p) = &my_peer {
+                    p.last_seen.store(now_ms(), std::sync::atomic::Ordering::Relaxed);
+                }
+            }
         }
     }
     if my_shard != 0 {
@@ -467,44 +827,35 @@ pub struct VolState {
     pub cache: Mutex<ShardCache>,
     pub last_sample: AtomicU64,
     pub steps: AtomicU64,
+    pub connected: std::sync::atomic::AtomicBool,
+}
+
+fn volunteer_state() -> Arc<VolState> {
+    let existing = { VOL.lock().unwrap().clone() };
+    if let Some(v) = existing {
+        return v;
+    }
+    let token = token::load_or_create(&token_path());
+    let vol = Arc::new(VolState {
+        token,
+        status: Mutex::new("idle".into()),
+        shard: Mutex::new(None),
+        cache: Mutex::new(ShardCache::new(0, 1)),
+        last_sample: AtomicU64::new(0),
+        steps: AtomicU64::new(0),
+        connected: std::sync::atomic::AtomicBool::new(false),
+    });
+    *VOL.lock().unwrap() = Some(vol.clone());
+    vol
 }
 
 /// Dial a host, receive a real layer shard, and serve it. The cache resets
 /// whenever the host starts a new sample.
 pub fn volunteer_start(addr: &str) -> String {
-    if VOL.lock().unwrap().is_some() {
-        return "{\"ok\":true,\"already\":true}".into();
-    }
-    let token = token::load_or_create(&token_path());
-    let vol = Arc::new(VolState {
-        token: token.clone(),
-        status: Mutex::new("dialing".into()),
-        shard: Mutex::new(None),
-        cache: Mutex::new(ShardCache::new(0, 1)),
-        last_sample: AtomicU64::new(0),
-        steps: AtomicU64::new(0),
-    });
-    *VOL.lock().unwrap() = Some(vol.clone());
-    let addr = addr.to_string();
-    let addr_out = addr.clone();
-    thread::spawn(move || {
-        // Real devices keep dialing until the host is reachable.
-        loop {
-            match TcpStream::connect(&addr) {
-                Ok(stream) => {
-                    stream.set_read_timeout(Some(Duration::from_secs(7200))).ok();
-                    *vol.status.lock().unwrap() = format!("connected:{addr}");
-                    volunteer_loop(vol.clone(), stream);
-                    return;
-                }
-                Err(e) => {
-                    *vol.status.lock().unwrap() = format!("dialing {addr}: {e}");
-                    thread::sleep(std::time::Duration::from_secs(2));
-                }
-            }
-        }
-    });
-    format!("{{\"ok\":true,\"token\":\"{}\",\"addr\":\"{}\"}}", jesc(&token), jesc(&addr_out))
+    let vol = volunteer_state();
+    let token = vol.token.clone();
+    start_redial(addr.to_string());
+    format!("{{\"ok\":true,\"token\":\"{}\",\"addr\":\"{}\"}}", jesc(&token), jesc(addr))
 }
 
 fn volunteer_loop(vol: Arc<VolState>, mut stream: TcpStream) {
@@ -525,6 +876,7 @@ fn volunteer_loop(vol: Arc<VolState>, mut stream: TcpStream) {
         };
         match decode(&payload) {
             Ok(Message::HelloAck { session_id, shard_map }) => {
+                vol.connected.store(true, std::sync::atomic::Ordering::Relaxed);
                 let range = shard_map.first().map(|a| format!("layers {}..{}", a.layer_start, a.layer_end)).unwrap_or_default();
                 *vol.status.lock().unwrap() = format!("session:{session_id}:{range}");
             }
@@ -579,6 +931,7 @@ fn volunteer_loop(vol: Arc<VolState>, mut stream: TcpStream) {
             Ok(_) => {}
         }
     }
+    vol.connected.store(false, std::sync::atomic::Ordering::Relaxed);
     *vol.status.lock().unwrap() = "disconnected".into();
     let _ = stream.shutdown(Shutdown::Both);
 }
