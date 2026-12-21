@@ -211,6 +211,7 @@ pub fn host_run_logits(tokens: &[usize]) -> Result<Tensor, String> {
         let req = Message::InferReq {
             sample_id,
             shard_id: (k + 1) as u32,
+            pos: 0,
             activations: x.clone(),
         };
         {
@@ -408,7 +409,7 @@ fn volunteer_loop(vol: Arc<VolSession>, mut stream: TcpStream) {
                 *vol.shard.lock().unwrap() = Some(weights);
                 *vol.status.lock().unwrap() = "shard loaded".into();
             }
-            Ok(Message::InferReq { sample_id, shard_id, activations }) => {
+            Ok(Message::InferReq { sample_id, shard_id, activations, .. }) => {
                 let guard = vol.shard.lock().unwrap();
                 let mut x = activations;
                 if let Some(w) = guard.as_ref() {

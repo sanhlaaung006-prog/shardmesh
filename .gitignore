@@ -1,2 +1,4 @@
 target/
 *.rmeta
+models/
+*.token

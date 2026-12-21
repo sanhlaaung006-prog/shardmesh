@@ -4,6 +4,10 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod gguf;
+pub mod llama;
+pub mod tok;
+
 pub struct Config {
     pub vocab: usize,
     pub d_model: usize,

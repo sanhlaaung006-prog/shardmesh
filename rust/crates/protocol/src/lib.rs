@@ -22,8 +22,19 @@ pub enum Message {
     HelloAck { session_id: String, shard_map: Vec<ShardAssignment> },
     /// Host → volunteer: the volunteer's shard weights (chunked by layer).
     WeightChunk { model_sha: String, index: u32, total: u32, weights: ShardWeights },
-    /// Pipeline execution: activations in, activations out.
-    InferReq { sample_id: u64, shard_id: u32, activations: Tensor },
+    /// Host → volunteer: one raw tensor of the volunteer's layer shard
+    /// (real GGUF weights, original quantization preserved).
+    ModelChunk {
+        model_id: String,
+        name: String,
+        dtype: u32,
+        rows: u32,
+        cols: u32,
+        data: Vec<u8>,
+    },
+    /// Pipeline execution: activations in, activations out. `pos` is the
+    /// absolute position of the first row (for RoPE + KV cache).
+    InferReq { sample_id: u64, shard_id: u32, pos: u32, activations: Tensor },
     InferResp { sample_id: u64, shard_id: u32, activations: Tensor },
     Stats { device_token: String, busy: bool, done_samples: u64 },
     Error { message: String },

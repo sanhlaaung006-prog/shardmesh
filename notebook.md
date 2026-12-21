@@ -40,3 +40,71 @@
 - Workspace over budget → fixed: apk-tools (3.1G) deleted from workspace after the build (was mid-move /tmp failure, recovered intact first — /tmp is a 992M tmpfs, too small for the NDK; never move apk-tools to /tmp), rust/target (340M) removed, /tmp scratch cleared. Toolchain stays a tool: `scripts/fetch-android-toolchain.sh` re-downloads NDK r26d + build-tools 34 + platform 34 into `SHARDMESH_TOOLS` (default $ROOT/../apk-tools) on demand. Build script also self-fetches what it needs.
 - APK state now: v0.5 current (self-signed sideload), v0.1 kept in apk/ for history; SHA256SUMS lists both.
   Also cleared re-downloadable caches under .cache/ (gradle, pip, huggingface, playwright, android-sdk, zig — 2.3G) per the budget order; they regenerate on demand. Workspace total: 7.1G -> 1.4G (kept: .rustup/.cargo Rust toolchain, gh-cli, .npm, .local, repo with both APKs).
+
+## 2026-12-21 — Project rework (v0.6): real GGUF distributed inference engine
+**Goal (user):** rework the project around the true purpose — load open-weight GGUF
+models (Hugging Face/GitHub) and split layers across devices (LAN or cities), like
+llama.cpp. No mock data/functions, every process fast, demo-tested before claiming
+done, and host the server UI live on every task.
+
+**Real engine (Rust, engine crate):**
+- `gguf.rs`: GGUF v3 parser (metadata KVs + 272-tensor directory; Q8_0/Q4_0/Q4_1/
+  Q5_0/Q5_1/F32/F16 dequant; K-quants listed in the directory table but rejected
+  honestly on decode).
+- `tok.rs`: GPT-2 byte-level BPE from the model's own tokenizer list + merges
+  (48,900 merges, byte-to-unicode reconstruction).
+- `llama.rs`: RMSNorm → RoPE (partial, rope_dim 64) → GQA attention → SwiGLU MLP;
+  `ShardCache` lazy per-layer KV (grows with sequence — preallocated 1 GB KV caused
+  an OOM SIGKILL; fixed to Vec-growth), `ModelShard::step` = the per-shard layer
+  step = the unit distributed across devices. lm_head is TIED to embeddings
+  (no `output.weight` in SmolLM2).
+- Verified on the real model: SmolLM2-135M-Instruct Q8_0 (Apache-2.0,
+  lmstudio-community GGUF, 143.0 MB, 30 layers, d576, 9/3 heads, ffn 1536,
+  vocab 49152): tokenizer roundtrip_ok=true; greedy "Once upon a time, in a small
+  village, " → " in a small city, in a small town, in a small " — coherent. Single
+  process ~315 ms/token (scalar, unthreaded).
+
+**Distributed runtime (node/model_sessions.rs, real TCP + postcard frames):**
+- Host: `host_start(7780)` (real session id + permanent device token), per-peer
+  handler threads; `host_distribute` streams `ModelChunk` messages — LlamaConfig
+  (`__cfg__`) + 9 tensors/layer (attn_norm, q, k, v, o, ffn_norm, gate, up, down)
+  round-robin by layer. Verified: 56,471,062 B transferred in 87 ms, 30 layers
+  across 2 devices.
+- Volunteer: `--volunteer HOST:7780` — persistent redial (real device behavior),
+  assembles its shard into `LlamaShard`, serves `InferReq {sample_id, shard_id,
+  pos, activations}` → `InferResp`; KV cache per owner, reset when sample_id
+  changes.
+- `host_run`: prefill + decode as a pipeline: host embed+shard0 → peer shards →
+  host head+sample. Verified distributed (2 nodes): identical text to single-node
+  (correctness), stage timings real (host 136 ms / device-1 139 ms / head 36 ms per
+  call).
+
+**Server (crates/server, `shardmesh-server` bin):** tiny_http; serves `web/ui`
+static + `POST /api/invoke` JSON RPC: device.token, engine.version, model.load,
+node.status, host.start, host.distribute, host.run, volunteer.start, net.status
+(real IP via UDP-connect trick, /proc/net/wireless, /sys/class/net). CLI:
+`--port --ui --model --volunteer --token-file` (per-device permanent token files).
+`engine.demoInfer` removed (mock) — returns an honest error pointing to
+model.load + host.run.
+
+**UI rework (web/ui):** every value real (from /api/invoke) — model metadata from
+the loaded GGUF, mesh table of actual connected peers (token, shard, avg ms),
+run output = real generated text + measured stage bars, real token + QR, real
+network facts, honest empty states. All mock content deleted (fake device rows,
+randToken, hardcoded 842 ms result, simulate-cellular switch). jsdom smoke
+exercised the real UI code against the live node: model.load + distributed run
+through the page. One real bug found by smoke: boot race (init before DOM ready
+in async-script environments) — fixed with readyState-aware boot + guarded icon
+swap. Remaining jsdom errors (`setFormValue`) are jsdom-only (ElementInternals);
+real browsers unaffected.
+
+**Debugging actually hit and fixed (per "you built it without demo testing"):**
+1. tok.rs `bytes_to_unicode` map-order bug (roundtrip failed) — fixed, roundtrip_ok.
+2. Rust if-let mutex self-deadlock in load_model (futex_wait) — restructured.
+3. OOM SIGKILL from preallocated KV cache (1 GB) — lazy-growth cache.
+4. Volunteer one-shot dial gave up if host listener wasn't open — persistent redial.
+5. Both processes shared one token file — `--token-file` per device.
+6. `println!` block-buffered startup logs — `eprintln!`.
+Verified end-to-end: model.load → host.start → volunteer joins → distribute (real
+56 MB tensor stream) → host.run distributed (2 nodes) with identical text to
+single-node. Server hosted live at :8877 for user review.

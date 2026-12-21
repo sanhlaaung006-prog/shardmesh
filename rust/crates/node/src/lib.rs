@@ -6,6 +6,7 @@
 use std::io;
 use std::net::{TcpListener, TcpStream};
 
+pub mod model_sessions;
 pub mod sessions;
 
 pub mod token {

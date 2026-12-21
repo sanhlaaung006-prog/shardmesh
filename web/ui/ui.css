@@ -222,3 +222,45 @@ footer {
   .pipe-line.hot .pip-dot { animation: flowV .9s linear infinite; }
   @keyframes flowV { from { top: -4px; left: -3px; } to { top: 30px; left: -3px; } }
 }
+
+/* ---- real-content additions (v0.6 rework) ---- */
+.empty {
+  margin-top: 12px; padding: 14px 16px;
+  border-radius: var(--md-sys-shape-corner-m);
+  background: var(--md-sys-color-surface-container, #f3edf7);
+  color: var(--md-sys-color-on-surface-variant, #49454f);
+  font-size: 13.5px;
+}
+textarea {
+  width: 100%; resize: vertical;
+  border: 1px solid var(--md-sys-color-outline, #79747e);
+  background: var(--md-sys-color-surface, #fff);
+  color: var(--md-sys-color-on-surface, #1d1b20);
+  border-radius: var(--md-sys-shape-corner-s);
+  padding: 13px 15px; font: 400 15px/1.45 "Roboto Flex", sans-serif;
+}
+textarea:focus, .fld input:focus { outline: 2px solid var(--md-sys-color-primary, #6750a4); outline-offset: -1px; }
+.run-col { display: flex; flex-direction: column; gap: 14px; }
+.btn-row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin: 12px 0; }
+.fld { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--md-sys-color-on-surface-variant, #49454f); }
+.fld input {
+  width: 84px; padding: 10px 12px;
+  border: 1px solid var(--md-sys-color-outline, #79747e);
+  background: var(--md-sys-color-surface, #fff);
+  color: var(--md-sys-color-on-surface, #1d1b20);
+  border-radius: var(--md-sys-shape-corner-s);
+  font: 400 14px "Roboto Flex", sans-serif;
+}
+.gen {
+  margin: 12px 0; padding: 16px 18px;
+  border-radius: var(--md-sys-shape-corner-m);
+  background: var(--md-sys-color-secondary-container, #e8def8);
+  color: var(--md-sys-color-on-secondary-container, #1d192b);
+  font-size: 15px; line-height: 1.55; white-space: pre-wrap;
+}
+.stage-bars { margin-top: 14px; display: flex; flex-direction: column; gap: 8px; }
+.stage-row { display: flex; align-items: center; gap: 12px; font-size: 12.5px; }
+.stage-name { width: 86px; color: var(--md-sys-color-on-surface-variant, #49454f); }
+.stage-track { flex: 1; height: 12px; border-radius: 6px; background: var(--md-sys-color-surface-container-high, #e6e0e9); overflow: hidden; }
+.stage-fill { height: 100%; border-radius: 6px; background: var(--md-sys-color-primary, #6750a4); }
+.stage-ms { width: 64px; text-align: right; color: var(--md-sys-color-on-surface-variant, #49454f); }

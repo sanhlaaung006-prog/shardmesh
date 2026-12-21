@@ -7,3 +7,4 @@ license.workspace = true
 [dependencies]
 protocol = { path = "../protocol" }
 engine = { path = "../engine" }
+postcard = { version = "1", features = ["alloc"] }
