@@ -72,7 +72,8 @@ for a lab with formal-methods students; not a software task.
 
 ## Decision log
 
-- 2026-12-21: user asked "rewrite Rattle into arm64 for mobile". Analysis
-  above. Working decision: **Path A exploration** when the Android shell
-  phase starts (it preserves every proof); Path C documented for the
-  research agenda. Rust/TypeScript remain the shipping implementation.
+- 2026-12-21: analysis written; Path A (emulation bridge) shortlisted.
+- 2026-12-21: after weighing cost (32 GB / 12-core bootstrap, AnTT proof
+  overhead, x86 emulation on phones, unmaintained preview), the user
+  decided to **drop Rattle entirely**. Rust + TypeScript remain the
+  implementation stack; this document is kept as the research record.
