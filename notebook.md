@@ -19,3 +19,9 @@
 
 ## 2026-12-21 Rattle dropped — stick with Rust
 - User asked if Rattle is heavy; it is (32GB/12-core bootstrap, AnTT proof overhead per function, x86-only output needing emulation on phones, unmaintained preview). Decision: **Rattle dropped from the roadmap entirely** — including the emulation-bridge appendix. Implementation stays Rust + TypeScript per original spec.
+
+## 2026-12-21 v0.4 — Android shell v0.1 (APK shipping)
+- Workspace cleaned (rattle-src analysis clone + tmp scratch removed; toolchains kept), UI server restarted (shardmesh-ui-5b2cc45b :8877).
+- Android shell built: rust/crates/android (cdylib "libshardmesh") with JNI exports — tokenLoad (permanent token via node::token, persisted in filesDir), demoInfer (real engine forward pass on-device → top-5 logits summary), version. Java shell (io.shardmesh): WebView hosting the Material 3 UI from assets, single Bridge.invoke(method,argsJson) matching App.bridge() exactly, ConnectivityManager net.status + native Wi-Fi guardrail.
+- Rust cross-compiled to aarch64-linux-android (NDK r26d linker): libshardmesh.so 594KB "for Android 24". APK pipeline (javac→d8→aapt2→zipalign→apksigner) produced signed ShardMesh-v0.1-arm64.apk (263KB, io.shardmesh v0.1, minSdk 24) — verified: sig OK, badging OK, dex+so+ui assets present. sha256 045ba912...28671. Sideload keystore committed (in-place upgrades).
+- scripts/build-android-apk.sh = reproducible build. Rust tests still 7/7. Next: Host/Volunteer networking over TCP on device (LocalLink), RemoteLink WSS, QR pairing, multi-device smoke.

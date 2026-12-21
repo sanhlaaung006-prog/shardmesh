@@ -11,7 +11,12 @@ const App = {
   /* ---- bridge: WebView JNI later, demo mock today ---- */
   bridge(method, args) {
     if (window.shardmesh && window.shardmesh.invoke) {
-      return window.shardmesh.invoke(method, JSON.stringify(args || {}));
+      try {
+        const raw = window.shardmesh.invoke(method, JSON.stringify(args || {}));
+        return Promise.resolve(typeof raw === "string" ? JSON.parse(raw) : raw);
+      } catch (e) {
+        return Promise.reject(e);
+      }
     }
     return Promise.resolve({ demo: true, method, args });
   },
@@ -197,4 +202,13 @@ const App = {
   App.renderVols();
   App.log("h", "host console ready; session sm-7f3a…c21 created");
   App.log("v", "device token loaded from permanent store (unchanged since first boot)");
+  /* on-device: pull real net status + prove the Rust engine runs */
+  if (window.shardmesh && window.shardmesh.invoke) {
+    App.bridge("net.status").then((r) => {
+      if (r && typeof r.wifi === "boolean") { App._wifi = r.wifi; App.guardCheck(); }
+    });
+    App.bridge("engine.demoInfer").then((r) => {
+      if (r && r.summary) App.log("h", "rust core: " + r.summary);
+    });
+  }
 })();

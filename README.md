@@ -17,6 +17,15 @@ inference, not accelerating it.
 Full design, including the P2P-mesh-vs-tunnel evaluation: 
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
+## Android APK (v0.1 shell)
+
+**[apk/ShardMesh-v0.1-arm64.apk](apk/ShardMesh-v0.1-arm64.apk)** — 263 KB · arm64-v8a · Android 7.0+.
+The Material 3 UI runs in a WebView over the **Rust engine compiled for Android**
+(`libshardmesh.so`: engine + protocol + node + JNI bridge). Native Wi-Fi
+guardrail (ConnectivityManager) and the permanent device token live on the
+Java/Rust side. Rebuild with `bash scripts/build-android-apk.sh`. Signed with
+the project's self-signed sideload key (`apk/shardmesh-sideload.keystore`).
+
 ## Status (v0.1 — core proven)
 
 - [x] Rust engine: shardable GPT-style transformer; `split()` into contiguous
@@ -27,8 +36,8 @@ Full design, including the P2P-mesh-vs-tunnel evaluation:
 - [x] Permanent device token (persistent store, survives restarts)
 - [x] TypeScript: shared protocol types + Cloudflare relay worker
       (`worker/relay.ts`, ~80 lines, free tier)
-- [ ] Android shell (Host/Volunteer UI, Wi-Fi guardrail, QR pairing,
-      JNI engine bridge) — APK built with the proven phone-deployment pipeline
+- [x] Android shell v0.1 — WebView UI + Rust engine on-device (JNI),
+      native Wi-Fi guardrail, permanent token; signed APK in `apk/`
 - [ ] RemoteLink (WSS client + E2E session keys from QR pairing)
 - [ ] Real pretrained weights import (TinyStories-class) + shard distribution
 

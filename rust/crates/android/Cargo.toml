@@ -1,0 +1,15 @@
+[package]
+name = "shardmesh-android"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "shardmesh"
+crate-type = ["cdylib"]
+
+[dependencies]
+jni = "0.21"
+engine = { path = "../engine" }
+node = { path = "../node" }
+protocol = { path = "../protocol" }
