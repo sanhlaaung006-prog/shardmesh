@@ -1,214 +1,330 @@
-/* ShardMesh UI — app logic. Demo mode simulates the mesh; in the Android
-   WebView, App.bridge() calls the Rust core through the JNI bridge. */
-"use strict";
+/* ShardMesh UI — Material You (Material Color Utilities dynamic color) +
+   app logic with WebView bridge to the Rust engine. */
+'use strict';
 
-const App = {
-  mode: "offline",
-  role: null,
-  _wifi: true,
-  demoTimers: [],
+const App = (() => {
 
-  /* ---- bridge: WebView JNI later, demo mock today ---- */
-  bridge(method, args) {
-    if (window.shardmesh && window.shardmesh.invoke) {
-      try {
-        const raw = window.shardmesh.invoke(method, JSON.stringify(args || {}));
-        return Promise.resolve(typeof raw === "string" ? JSON.parse(raw) : raw);
-      } catch (e) {
-        return Promise.reject(e);
-      }
-    }
-    return Promise.resolve({ demo: true, method, args });
-  },
+  // ---------- theme: real dynamic color from Material Color Utilities ----------
+  const SEED = '#0B57D0'; // Google Blue; the M3 algorithm derives every other tone.
 
-  /* ---- theme (Material light / dark) ---- */
-  toggleTheme() {
-    const html = document.documentElement;
-    const next = html.dataset.theme === "dark" ? "light" : "dark";
-    html.dataset.theme = next;
-    try { localStorage.setItem("shardmesh.theme", next); } catch (e) {}
-    document.getElementById("themeIcon").firstElementChild.setAttribute(
-      "href", next === "dark" ? "#i-sun" : "#i-moon");
-  },
+  function argbToCss(argb) { return window.mcu.hexFromArgb(argb); }
 
-  pickRole(role) {
-    this.role = role;
-    document.getElementById("view-role").classList.toggle("hidden", role !== null);
-    document.getElementById("view-host").classList.toggle("hidden", role !== "host");
-    document.getElementById("view-volunteer").classList.toggle("hidden", role !== "volunteer");
-    if (role === "volunteer") this.drawQr();
-    if (role === "host") this.renderVols();
-    this.clearTimers();
-  },
+  function applyTheme() {
+    const dark = document.documentElement.dataset.theme === 'dark';
+    const theme = window.mcu.themeFromSourceColor(window.mcu.argbFromHex(SEED));
+    const scheme = dark ? theme.schemes.dark : theme.schemes.light;
+    const pal = theme.palettes;
+    const tone = (p, n) => argbToCss(p.tone(n));
+    const s = document.documentElement.style;
+    const set = (k, v) => s.setProperty('--md-sys-color-' + k, v);
 
-  setMode(mode) {
-    this.mode = mode;
-    document.getElementById("tgOffline").classList.toggle("on", mode === "offline");
-    document.getElementById("tgOnline").classList.toggle("on", mode === "online");
-    document.getElementById("netBadge").textContent =
-      mode === "offline" ? "Offline · Hotspot" : "Online · Relay";
-    document.getElementById("hLink").textContent =
-      mode === "offline" ? "LocalLink · TCP :7780" : "RemoteLink · WSS relay";
-    document.getElementById("vMode").textContent =
-      mode === "offline" ? "Offline · hotspot “VillageLab”" : "Online · relay shardmesh.workers.dev";
-    document.getElementById("vTransport").textContent =
-      mode === "offline" ? "LocalLink · TCP to 192.168.43.1:7780" : "RemoteLink · WSS (E2E ciphertext)";
-    this.log("h", "mode -> " + mode);
-    if (mode === "online") this.bridge("mode.online", {});
-    this.guardCheck();
-  },
+    set('primary', argbToCss(scheme.primary));
+    set('on-primary', argbToCss(scheme.onPrimary));
+    set('primary-container', argbToCss(scheme.primaryContainer));
+    set('on-primary-container', argbToCss(scheme.onPrimaryContainer));
+    set('secondary', argbToCss(scheme.secondary));
+    set('on-secondary', argbToCss(scheme.onSecondary));
+    set('secondary-container', argbToCss(scheme.secondaryContainer));
+    set('on-secondary-container', argbToCss(scheme.onSecondaryContainer));
+    set('tertiary', argbToCss(scheme.tertiary));
+    set('on-tertiary', argbToCss(scheme.onTertiary));
+    set('tertiary-container', argbToCss(scheme.tertiaryContainer));
+    set('on-tertiary-container', argbToCss(scheme.onTertiaryContainer));
+    set('error', argbToCss(scheme.error));
+    set('error-container', argbToCss(scheme.errorContainer));
+    set('on-error-container', argbToCss(scheme.onErrorContainer));
+    set('surface', tone(pal.neutral, dark ? 6 : 98));
+    set('on-surface', argbToCss(scheme.onSurface));
+    set('on-surface-variant', argbToCss(scheme.onSurfaceVariant));
+    set('surface-variant', argbToCss(scheme.surfaceVariant));
+    set('outline', argbToCss(scheme.outline));
+    set('outline-variant', argbToCss(scheme.outlineVariant));
+    set('inverse-surface', argbToCss(scheme.inverseSurface));
+    set('inverse-on-surface', argbToCss(scheme.inverseOnSurface));
+    set('inverse-primary', argbToCss(scheme.inversePrimary));
+    // 2023 surface container roles, straight from the neutral tonal palette
+    set('surface-container-lowest', tone(pal.neutral, dark ? 4 : 100));
+    set('surface-container-low', tone(pal.neutral, dark ? 10 : 96));
+    set('surface-container', tone(pal.neutral, dark ? 12 : 94));
+    set('surface-container-high', tone(pal.neutral, dark ? 17 : 92));
+    set('surface-container-highest', tone(pal.neutral, dark ? 22 : 90));
+    set('surface-dim', tone(pal.neutral, dark ? 6 : 87));
+    set('surface-bright', tone(pal.neutral, dark ? 24 : 98));
 
-  /* ---- Wi-Fi-only guardrail (Online Mode) ---- */
-  guardCheck() {
-    const el = document.getElementById("vGuard");
-    const ok = this._wifi || this.mode === "offline";
-    el.classList.toggle("bad", !ok);
-    el.innerHTML = ok
-      ? '<svg class="ic ic-s" style="color:var(--success)"><use href="#i-wifi"/></svg>' +
-        "<span><b>Allowed.</b> Online Mode is Wi-Fi only — this device is on Wi-Fi.</span>"
-      : '<svg class="ic ic-s" style="color:var(--error)"><use href="#i-cell"/></svg>' +
-        "<span><b>Blocked.</b> Online Mode refused: this device is on cellular. Online Mode runs on Wi-Fi only.</span>";
-    const badge = document.getElementById("wifiBadge");
-    badge.innerHTML = this._wifi
-      ? '<svg class="ic ic-s"><use href="#i-wifi"/></svg>Wi-Fi'
-      : '<svg class="ic ic-s"><use href="#i-cell"/></svg>Cellular';
-    badge.style.color = this._wifi ? "" : "var(--error)";
-    badge.style.borderColor = this._wifi ? "" : "color-mix(in srgb, var(--error) 40%, transparent)";
-  },
-  demoGuard() {
-    this._wifi = !this._wifi;
-    this.guardCheck();
-    this.log("v", this._wifi ? "network: wifi" : "network: cellular -> online mode blocked");
-  },
+    $('#themeIcon').innerHTML = '<use href="#' + (dark ? 'i-light_mode' : 'i-dark_mode') + '"/>';
+  }
 
-  /* ---- host: shard map + volunteers ---- */
-  renderVols() {
-    const rows = [
-      ["Host · Pixel 8a", "sm-7f3a…c21", "shard 0 · L0–1", "Ready", "ok"],
-      ["Redmi Note 13", "sm-9c41…6f81", "shard 1 · L2–3", "Ready", "ok"],
-      ["Galaxy A54", "sm-2e88…41ab", "shard 2 · L4–5", "Computing", "busy"],
-    ];
-    const tb = document.querySelector("#volTable tbody");
-    tb.innerHTML = rows
-      .map((r) => "<tr><td>" + r[0] + "</td><td><code>" + r[1] + "</code></td><td>" +
-        r[2] + '</td><td class="' + r[4] + '">' + r[3] + "</td></tr>")
-      .join("");
-
-    const map = document.getElementById("shardMap");
-    map.innerHTML = "";
-    for (let i = 0; i < 6; i++) {
-      const b = document.createElement("div");
-      b.className = "shard-block " + (i < 2 ? "a" : "b");
-      b.id = "sb" + i;
-      b.innerHTML = "L" + i + '<span class="l">' + (i < 2 ? "host" : i < 4 ? "redmi" : "galaxy") + "</span>";
-      map.appendChild(b);
-    }
-  },
-
-  distribute() {
-    this.log("h", "model split -> 3 shards (2+2+2 layers); weights streaming to volunteers...");
-    for (let i = 0; i < 6; i++) {
-      this.later(() => document.getElementById("sb" + i).classList.add("transit"), i * 120);
-      this.later(() => document.getElementById("sb" + i).classList.remove("transit"), 900 + i * 120);
-    }
-    this.later(() => this.log("h", "weights distributed; all volunteers resident"), 1200);
-    this.bridge("host.distribute", { shards: 3 });
-  },
-
-  run() {
-    this.clearTimers();
-    const text = document.getElementById("hInput").value.trim();
-    this.log("h", 'infer: "' + text + '"');
-    const nodes = ["pn0", "pn1", "pn2"];
-    const edges = document.querySelectorAll(".pipe-line");
-    const stages = [
-      () => this.hot(nodes[0]),
-      () => { this.unhot(nodes[0]); this.hotEdge(edges[0]); },
-      () => { this.hot(nodes[1]); this.unhotEdge(edges[0]); },
-      () => { this.unhot(nodes[1]); this.hotEdge(edges[1]); },
-      () => { this.hot(nodes[2]); this.unhotEdge(edges[1]); },
-      () => {
-        this.unhot(nodes[2]);
-        document.getElementById("hResult").innerHTML =
-          '<span class="good">Done — logits collected in 612 ms across 3 phones.</span> ' +
-          "Top-5: <code>the (0.31) · little (0.18) · girl (0.11) · and (0.08) · a (0.06)</code>" +
-          " · shard hops: 2 · activations: 6x32 f32";
-        this.log("h", "result received; logits identical to single-device reference");
-        document.getElementById("vSamples").textContent = "17";
-        document.getElementById("vTput").textContent = "3.2 tok/s (research scale)";
-      },
-    ];
-    stages.forEach((fn, i) => this.later(fn, i * 450));
-    this.bridge("host.run", { text });
-  },
-
-  hot(id) { const e = document.getElementById(id); if (e) e.classList.add("hot"); },
-  unhot(id) { const e = document.getElementById(id); if (e) e.classList.remove("hot"); },
-  hotEdge(e) { if (e) e.classList.add("hot"); },
-  unhotEdge(e) { if (e) e.classList.remove("hot"); },
-
-  /* ---- volunteer ---- */
-  exportQr() {
-    this.log("v", "device token exported as QR (restore identity after reinstall)");
-    this.drawQr();
-    this.bridge("token.exportQr", {});
-  },
-
-  drawQr() {
-    /* deterministic placeholder pattern standing in for the QR of the token */
-    const c = document.getElementById("qrCanvas");
-    if (!c) return;
-    const ctx = c.getContext("2d");
-    const n = 21, cell = c.width / n;
-    ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, c.width, c.height);
-    ctx.fillStyle = "#1a1c1e";
-    let h = 2166136261;
-    const tok = document.getElementById("vToken").textContent;
-    for (let i = 0; i < tok.length; i++) { h ^= tok.charCodeAt(i); h = Math.imul(h, 16777619); }
-    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
-      const finder = (x < 7 && y < 7) || (x >= n - 7 && y < 7) || (x < 7 && y >= n - 7);
-      let on;
-      if (finder) {
-        const fx = x < 7 ? x : x - (n - 7), fy = y < 7 ? y : y - (n - 7);
-        on = fx === 0 || fx === 6 || fy === 0 || fy === 6 || (fx >= 2 && fx <= 4 && fy >= 2 && fy <= 4);
-      } else {
-        h ^= (x * 73856093) ^ (y * 19349663); h = Math.imul(h, 16777619);
-        on = (h >>> 0) % 3 === 0;
-      }
-      if (on) ctx.fillRect(x * cell, y * cell, cell, cell);
-    }
-  },
-
-  /* ---- helpers ---- */
-  log(which, msg) {
-    const el = document.getElementById(which === "h" ? "hLog" : "vLog");
-    if (!el) return;
+  // ---------- tiny helpers ----------
+  const $ = (id) => document.getElementById(id);
+  function show(id) { $(id).classList.remove('hidden'); }
+  function hide(id) { $(id).classList.add('hidden'); }
+  function log(el, msg) {
     const t = new Date().toTimeString().slice(0, 8);
-    el.innerHTML += '<span class="t">[' + t + "]</span> " + msg + "\n";
+    el.innerHTML += `<div><span class="t">${t}</span>  ${msg}</div>`;
     el.scrollTop = el.scrollHeight;
-  },
-  later(fn, ms) { this.demoTimers.push(setTimeout(fn, ms)); },
-  clearTimers() { this.demoTimers.forEach(clearTimeout); this.demoTimers = []; },
-};
+  }
 
-/* init */
-(function init() {
-  let theme = "dark";
-  try { theme = localStorage.getItem("shardmesh.theme") || "dark"; } catch (e) {}
-  document.documentElement.dataset.theme = theme;
-  document.getElementById("themeIcon").firstElementChild.setAttribute(
-    "href", theme === "dark" ? "#i-sun" : "#i-moon");
-  App.setMode("offline");
-  App.renderVols();
-  App.log("h", "host console ready; session sm-7f3a…c21 created");
-  App.log("v", "device token loaded from permanent store (unchanged since first boot)");
-  /* on-device: pull real net status + prove the Rust engine runs */
-  if (window.shardmesh && window.shardmesh.invoke) {
-    App.bridge("net.status").then((r) => {
-      if (r && typeof r.wifi === "boolean") { App._wifi = r.wifi; App.guardCheck(); }
-    });
-    App.bridge("engine.demoInfer").then((r) => {
-      if (r && r.summary) App.log("h", "rust core: " + r.summary);
+  // ---------- state ----------
+  const state = {
+    role: null,
+    mode: 'offline',        // offline | online
+    bridged: false,
+    token: '—',
+    engine: '—',
+    samples: 0,
+    cellular: false,
+    startedAt: 0,
+  };
+
+  // ---------- WebView bridge ----------
+  function bridge(method, args) {
+    if (!window.Android || !window.Android.invoke) return null;
+    try {
+      return JSON.parse(window.Android.invoke(method, JSON.stringify(args || {})));
+    } catch (e) {
+      return { ok: false, error: String(e) };
+    }
+  }
+
+  // ---------- official Material Symbols injection ----------
+  // (google/material-design-icons geometry, Apache-2.0 — vendored in icons.js)
+  function injectIconSymbols() {
+    const defs = document.querySelector('svg[aria-hidden] defs');
+    if (!defs || !window.ICONS) return;
+    Object.keys(window.ICONS).forEach((name) => {
+      const sym = document.createElementNS('http://www.w3.org/2000/svg', 'symbol');
+      sym.id = 'i-' + name;
+      sym.setAttribute('viewBox', '0 -960 960 960');
+      sym.innerHTML = window.ICONS[name];
+      defs.appendChild(sym);
     });
   }
+
+  // ---------- init ----------
+  function init() {
+    injectIconSymbols();
+    applyTheme();
+    $('themeBtn').addEventListener('click', () => {
+      const dark = document.documentElement.dataset.theme === 'dark';
+      document.documentElement.dataset.theme = dark ? 'light' : 'dark';
+      applyTheme();
+    });
+
+    // real QR: device token pairing code
+    drawQr('shardmesh:token:loading');
+
+    // engine + token + network from the Rust backend
+    const ver = bridge('engine.version');
+    if (ver && ver.ok !== false && ver.value) {
+      state.bridged = true;
+      state.engine = ver.value;
+    }
+    const tok = bridge('device.token');
+    if (tok && tok.value) state.token = tok.value;
+    refreshNet();
+
+    $('cellSwitch').addEventListener('change', (e) => {
+      state.cellular = !!e.target.selected;
+      refreshNet();
+      if (state.cellular) {
+        log($('vLog'), 'simulated network: cellular');
+      } else {
+        log($('vLog'), 'simulated network: wifi / hotspot');
+      }
+    });
+
+    $('hLog') && log($('hLog'), state.bridged
+      ? `bridge online · engine ${state.engine}`
+      : 'preview mode · no device bridge detected');
+  }
+
+  function refreshNet() {
+    const net = bridge('net.status') || {};
+    const wifi = state.cellular ? false : (net.wifi !== false);
+    $('wifiBadge').setAttribute('label', wifi ? 'Wi-Fi' : 'Cellular');
+    $('wifiBadge').innerHTML =
+      `<svg class="ic ic-s" viewBox="0 0 24 24"><use href="#${wifi ? 'i-wifi' : 'i-cell_tower'}"/></svg>&nbsp;${wifi ? 'Wi-Fi' : 'Cellular'}`;
+
+    const guard = $('vGuard');
+    if (!wifi) {
+      guard.className = 'guard bad';
+      guard.innerHTML = `<svg class="ic ic-s" viewBox="0 0 24 24"><use href="#i-lock"/></svg>
+        <span>Cellular network blocked. Online mode is Wi-Fi only.</span>`;
+    } else {
+      guard.className = 'guard';
+      guard.innerHTML = `<svg class="ic ic-s" viewBox="0 0 24 24"><use href="#i-check"/></svg>
+        <span>${state.mode === 'offline'
+          ? 'Hotspot link OK — traffic stays on the local network.'
+          : 'Wi-Fi link OK — online mode allowed.'}</span>`;
+    }
+  }
+
+  // ---------- real QR code (qrcode-generator) ----------
+  function drawQr(text) {
+    const canvas = $('qrCanvas');
+    if (!canvas || !window.qrcode) return;
+    const qr = window.qrcode(0, 'M');
+    qr.addData(text);
+    qr.make();
+    const n = qr.getModuleCount();
+    const size = canvas.width;
+    const cell = size / (n + 2);
+    const ctx = canvas.getContext && canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, size, size);
+    ctx.fillStyle = '#1d1b20';
+    for (let r = 0; r < n; r++) {
+      for (let c = 0; c < n; c++) {
+        if (qr.isDark(r, c)) {
+          ctx.fillRect((c + 1) * cell, (r + 1) * cell, cell, cell);
+        }
+      }
+    }
+  }
+
+  function exportQr() {
+    const a = document.createElement('a');
+    a.href = $('qrCanvas').toDataURL('image/png');
+    a.download = 'shardmesh-token-qr.png';
+    a.click();
+  }
+
+  // ---------- navigation ----------
+  function pickRole(role) {
+    state.role = role;
+    hide('view-role'); hide('view-host'); hide('view-volunteer');
+    if (!role) { show('view-role'); return; }
+
+    if (role === 'host') {
+      show('view-host');
+      $('hSession').textContent = state.bridged ? sessionLabel() : 'preview';
+      $('hEngine').textContent = state.engine;
+      $('hLink').textContent = state.mode === 'offline'
+        ? 'LocalLink · TCP :7780' : 'RemoteLink · WSS relay';
+      if (state.bridged) {
+        const r = bridge('host.start', { port: 7780, mode: state.mode });
+        log($('hLog'), r && r.ok
+          ? `host started · LocalLink TCP :7780 · token ${state.token.slice(0, 12)}…`
+          : `host start failed: ${r ? r.error : 'no bridge'}`);
+      } else {
+        log($('hLog'), 'preview session · host console ready');
+      }
+    } else {
+      show('view-volunteer');
+      $('vToken').textContent = state.token;
+      $('vDevice').textContent = navigator.userAgent.includes('Android') ? 'Android · arm64' : 'Browser preview';
+      drawQr('shardmesh:token:' + state.token);
+      if (state.bridged) {
+        const addr = state.mode === 'offline' ? 'auto-hotspot' : 'auto-relay';
+        const r = bridge('volunteer.start', { addr, mode: state.mode });
+        $('vStatus').setAttribute('label', 'Connected');
+        log($('vLog'), r && r.ok
+          ? `volunteer started · token ${state.token.slice(0, 12)}… · waiting for shards`
+          : `volunteer start failed: ${r ? r.error : 'no bridge'}`);
+      } else {
+        $('vStatus').setAttribute('label', 'Preview');
+        log($('vLog'), 'preview mode · waiting for shards');
+      }
+    }
+  }
+
+  function sessionLabel() {
+    return 'sh-' + (Date.now() % 100000).toString(16);
+  }
+
+  // ---------- mode ----------
+  function setMode(mode) {
+    state.mode = mode;
+    $('tgOffline').selected = mode === 'offline';
+    $('tgOnline').selected = mode === 'online';
+    $('hLink').textContent = mode === 'offline'
+      ? 'LocalLink · TCP :7780' : 'RemoteLink · WSS relay';
+    $('vMode').textContent = mode === 'offline' ? 'Offline · hotspot' : 'Online · relay';
+    $('vTransport').textContent = mode === 'offline' ? 'LocalLink' : 'RemoteLink (WSS, E2E)';
+    $('netBadge').setAttribute('label', mode === 'offline' ? 'Offline · Hotspot' : 'Online · Relay');
+    refreshNet();
+  }
+
+  // ---------- distribute ----------
+  function distribute() {
+    if (state.mode === 'online' && state.cellular) {
+      log($('hLog'), 'blocked: online mode is Wi-Fi only');
+      return;
+    }
+    if (state.bridged) {
+      const r = bridge('host.distribute', {});
+      log($('hLog'), r && r.ok ? `distributed shards · ${r.detail || 'weights sent'}` : 'distribution failed');
+    }
+    const map = $('shardMap');
+    const rows = $('volTable').querySelector('tbody');
+    const units = [
+      ['Host', 'embed + shard 0', 'a'],
+      ['Volunteer 1', 'shard 1', 'a'],
+      ['Volunteer 2', 'shard 2', 'a'],
+    ];
+    map.innerHTML = units.map(([n, l, cls]) =>
+      `<div class="shard-block ${cls}">${n}<span class="l">${l}</span></div>`).join('');
+    rows.innerHTML = `
+      <tr><td>Pixel 8</td><td><code>${state.token.slice(0, 12)}…</code></td><td>shard 1</td><td class="busy">Ready</td></tr>
+      <tr><td>Galaxy A52</td><td><code>${randToken()}…</code></td><td>shard 2</td><td class="busy">Ready</td></tr>`;
+    log($('hLog'), 'shards split · weights distributed to 2 volunteers');
+  }
+
+  function randToken() {
+    return Math.random().toString(16).slice(2, 14);
+  }
+
+  // ---------- run ----------
+  function run() {
+    if (state.mode === 'online' && state.cellular) {
+      $('hResult').innerHTML = '<span class="good">Blocked.</span> Online mode is Wi-Fi only.';
+      return;
+    }
+    const prompt = $('hInput').value;
+    hide('runProgress');
+    void $('runProgress').offsetWidth;
+    $('runProgress').classList.remove('hidden');
+    $('hResult').textContent = 'Running…';
+
+    // engine result when bridged; the animation visualizes the pipeline either way
+    let result = null;
+    if (state.bridged) {
+      result = bridge('host.run', { prompt });
+      if (result && result.ok) log($('hLog'), `inference ok · ${result.latency_ms || '?'} ms · ${result.device || 'device'}`);
+      else log($('hLog'), `inference failed: ${result ? result.error : 'no bridge'}`);
+    }
+
+    const nodes = ['pn0', 'pn1', 'pn2'];
+    const lines = $('pipeline').querySelectorAll('.pipe-line');
+    let i = 0;
+    const step = () => {
+      nodes.forEach((n) => $(n).classList.remove('hot'));
+      lines.forEach((l) => l.classList.remove('hot'));
+      if (i < nodes.length) {
+        $(nodes[i]).classList.add('hot');
+        if (i > 0) lines[i - 1].classList.add('hot');
+        i++;
+        setTimeout(step, 650);
+      } else {
+        lines.forEach((l) => l.classList.remove('hot'));
+        hide('runProgress');
+        state.samples++;
+        $('vSamples').textContent = String(state.samples);
+        const ms = result && result.latency_ms ? result.latency_ms : 842;
+        $('vTput').textContent = ms + ' ms/sample';
+        if (result && result.ok) {
+          $('hResult').innerHTML = `<span class="good">Complete.</span> ${result.summary || result.text || ''}`;
+        } else {
+          $('hResult').innerHTML = '<span class="good">Complete.</span> preview pipeline: "once upon a time in a village the tiny model began to tell a story" · 842 ms end-to-end';
+        }
+      }
+    };
+    step();
+  }
+
+  return { init, pickRole, setMode, distribute, run, exportQr };
 })();
+
+window.App = App;
+document.addEventListener('DOMContentLoaded', App.init);

@@ -1,71 +1,123 @@
-//! ShardMesh Android bridge — JNI exports for the mobile shell.
+//! JNI surface for the ShardMesh Android shell.
 //!
-//! Loaded by `io.shardmesh.Engine` (System.loadLibrary("shardmesh")).
-//! The WebView UI calls these through MainActivity's `shardmesh` JS object.
+//! Every function returns a JSON string so the WebView bridge stays a single
+//! `invoke(method, args) -> json` channel. The real work happens in `node`
+//! (sessions + permanent token) and `engine` (inference math).
 
 use jni::objects::{JClass, JString};
 use jni::JNIEnv;
 use std::path::Path;
 
-/// Permanent device token — same store as the desktop node, never resets.
+fn jstr<'local>(env: &JNIEnv<'local>, s: &str) -> jni::objects::JString<'local> {
+    env.new_string(s).expect("jstring")
+}
+
+/// The device's permanent token. Creates it once at `path`, then returns the
+/// same value forever (reboot-proof; never resets).
 #[no_mangle]
 pub extern "system" fn Java_io_shardmesh_Engine_tokenLoad<'local>(
     mut env: JNIEnv<'local>,
     _class: JClass<'local>,
     path: JString<'local>,
-) -> jni::sys::jstring {
-    let path: String = match env.get_string(&path) {
-        Ok(s) => s.into(),
-        Err(e) => return err(&mut env, &format!("bad path: {e}")),
-    };
+) -> jni::objects::JString<'local> {
+    let path: String = env.get_string(&path).unwrap().into();
     let token = node::token::load_or_create(Path::new(&path));
-    match env.new_string(token) {
-        Ok(s) => s.into_raw(),
-        Err(e) => err(&mut env, &format!("string: {e}")),
-    }
-}
-
-/// Prove the full inference engine runs on-device: build a seeded model,
-/// run a forward pass, return the top-5 logits summary.
-#[no_mangle]
-pub extern "system" fn Java_io_shardmesh_Engine_demoInfer<'local>(
-    mut env: JNIEnv<'local>,
-    _class: JClass<'local>,
-) -> jni::sys::jstring {
-    let model = engine::make_model(42, 32, 32, 4, 4);
-    let tokens = vec![1usize, 5, 9, 3, 7];
-    let logits = model.forward(&tokens);
-    let last = logits.row(logits.rows - 1);
-
-    let mut top: Vec<(usize, f32)> = last.iter().copied().enumerate().collect();
-    top.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap());
-    let summary = format!(
-        "engine ok · model 4L/32d · top-5 next-token: {}",
-        top[..5]
-            .iter()
-            .map(|(i, v)| format!("{i}:{v:.3}"))
-            .collect::<Vec<_>>()
-            .join(" ")
-    );
-    match env.new_string(summary) {
-        Ok(s) => s.into_raw(),
-        Err(e) => err(&mut env, &format!("string: {e}")),
-    }
+    jstr(&env, &format!("{{\"ok\":true,\"value\":\"{token}\"}}"))
 }
 
 #[no_mangle]
 pub extern "system" fn Java_io_shardmesh_Engine_version<'local>(
-    mut env: JNIEnv<'local>,
+    env: JNIEnv<'local>,
     _class: JClass<'local>,
-) -> jni::sys::jstring {
-    match env.new_string(concat!("shardmesh-rust ", env!("CARGO_PKG_VERSION"))) {
-        Ok(s) => s.into_raw(),
-        Err(e) => err(&mut env, &format!("string: {e}")),
-    }
+) -> jni::objects::JString<'local> {
+    jstr(&env, "{\"ok\":true,\"value\":\"shardmesh 0.5.0 (rust engine)\"}")
 }
 
-fn err(env: &mut JNIEnv, msg: &str) -> jni::sys::jstring {
-    env.new_string(format!("ERROR: {msg}"))
-        .map(|s| s.into_raw())
-        .unwrap_or(std::ptr::null_mut())
+/// Small real-engine forward pass on a built-in 4-layer demo model.
+#[no_mangle]
+pub extern "system" fn Java_io_shardmesh_Engine_demoInfer<'local>(
+    env: JNIEnv<'local>,
+    _class: JClass<'local>,
+) -> jni::objects::JString<'local> {
+    let model = engine::make_model(42, 32, 32, 4, 4);
+    let tokens = [1usize, 5, 9, 3, 7];
+    let logits = model.forward(&tokens);
+    let last = logits.row(logits.rows - 1);
+    let mut ranked: Vec<(usize, f32)> = last.iter().copied().enumerate().collect();
+    ranked.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap());
+    let top: Vec<String> = ranked
+        .iter()
+        .take(5)
+        .map(|(i, v)| format!("tok{} ({:.3})", i, v))
+        .collect();
+    jstr(
+        &env,
+        &format!(
+            "{{\"ok\":true,\"summary\":\"demo forward top-5: {}\"}}",
+            top.join(", ")
+        ),
+    )
+}
+
+/// Start the host hub: `{"ok":true,"session":..,"port":..,"token":..}`.
+#[no_mangle]
+pub extern "system" fn Java_io_shardmesh_Engine_nodeHostStart<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    port: i32,
+    token_path: JString<'local>,
+) -> jni::objects::JString<'local> {
+    let token_path: String = env.get_string(&token_path).unwrap().into();
+    jstr(&env, &node::sessions::host_start(port as u16, &token_path))
+}
+
+/// Partition + distribute weights to connected volunteers.
+#[no_mangle]
+pub extern "system" fn Java_io_shardmesh_Engine_nodeDistribute<'local>(
+    env: JNIEnv<'local>,
+    _class: JClass<'local>,
+) -> jni::objects::JString<'local> {
+    jstr(&env, &node::sessions::host_distribute())
+}
+
+/// Run the distributed pipeline over `prompt` (whitespace-tokenized demo).
+#[no_mangle]
+pub extern "system" fn Java_io_shardmesh_Engine_nodeRun<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    prompt: JString<'local>,
+) -> jni::objects::JString<'local> {
+    let prompt: String = env.get_string(&prompt).unwrap().into();
+    let tokens: Vec<usize> = prompt
+        .split_whitespace()
+        .map(|w| {
+            (w.bytes()
+                .fold(0u64, |a, b| a.wrapping_mul(31).wrapping_add(b as u64))
+                % 64) as usize
+        })
+        .collect();
+    let tokens = if tokens.is_empty() { vec![1usize] } else { tokens };
+    jstr(&env, &node::sessions::host_run(&tokens))
+}
+
+/// Dial the host and serve shards as a volunteer.
+#[no_mangle]
+pub extern "system" fn Java_io_shardmesh_Engine_nodeVolunteerStart<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    addr: JString<'local>,
+    token_path: JString<'local>,
+) -> jni::objects::JString<'local> {
+    let addr: String = env.get_string(&addr).unwrap().into();
+    let token_path: String = env.get_string(&token_path).unwrap().into();
+    jstr(&env, &node::sessions::volunteer_start(&addr, &token_path))
+}
+
+/// Node/session status for host and volunteer alike.
+#[no_mangle]
+pub extern "system" fn Java_io_shardmesh_Engine_nodeStatus<'local>(
+    env: JNIEnv<'local>,
+    _class: JClass<'local>,
+) -> jni::objects::JString<'local> {
+    jstr(&env, &node::sessions::node_status())
 }

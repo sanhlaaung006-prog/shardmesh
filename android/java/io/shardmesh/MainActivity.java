@@ -1,8 +1,9 @@
 package io.shardmesh;
 
+import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.content.Context;
 import android.net.ConnectivityManager;
-import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.os.Bundle;
 import android.webkit.JavascriptInterface;
@@ -11,98 +12,78 @@ import android.webkit.WebView;
 
 import org.json.JSONObject;
 
-/** ShardMesh Mobile — WebView shell over the on-device Rust engine. */
-public class MainActivity extends Activity {
-    private WebView webView;
+/**
+ * ShardMesh host shell — loads the Material You web UI and routes its
+ * {@code invoke(method, argsJson)} bridge calls into the Rust engine and the
+ * node session layer. The Wi-Fi guardrail lives here: Online mode is hard
+ * blocked on cellular (ConnectivityManager, every call).
+ */
+public final class MainActivity extends Activity {
+    private WebView web;
+    private String tokenPath;
 
+    @SuppressLint("SetJavaScriptEnabled")
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        webView = new WebView(this);
-        setContentView(webView);
-
-        WebSettings ws = webView.getSettings();
-        ws.setJavaScriptEnabled(true);
-        ws.setDomStorageEnabled(true);
-        ws.setUseWideViewPort(true);
-        ws.setLoadWithOverviewMode(true);
-
-        webView.addJavascriptInterface(new Bridge(), "shardmesh");
-        webView.loadUrl("file:///android_asset/ui/index.html");
+        tokenPath = getFilesDir() + "/device.token";
+        web = new WebView(this);
+        WebSettings s = web.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        setContentView(web);
+        web.addJavascriptInterface(new Bridge(), "Android");
+        web.loadUrl("file:///android_asset/ui/index.html");
     }
 
-    /**
-     * The single bridge entry point the UI already calls:
-     * window.shardmesh.invoke(method, argsJson) -> JSON string.
-     */
-    public class Bridge {
+    final class Bridge {
         @JavascriptInterface
         public String invoke(String method, String argsJson) {
             try {
+                JSONObject args = new JSONObject(argsJson == null ? "{}" : argsJson);
                 switch (method) {
                     case "device.token":
-                        return json("token",
-                                Engine.tokenLoad(getFilesDir().getAbsolutePath() + "/device.token"));
-                    case "engine.demoInfer":
-                        return json("summary", Engine.demoInfer());
+                        return Engine.tokenLoad(tokenPath);
                     case "engine.version":
-                        return json("version", Engine.version());
+                        return Engine.version();
+                    case "engine.demoInfer":
+                        return Engine.demoInfer();
                     case "net.status":
                         return netStatus();
+                    case "host.start": {
+                        int port = args.optInt("port", 7780);
+                        return Engine.nodeHostStart(port, tokenPath);
+                    }
+                    case "host.distribute":
+                        return Engine.nodeDistribute();
+                    case "host.run":
+                        return Engine.nodeRun(args.optString("prompt", "hello shardmesh"));
+                    case "volunteer.start":
+                        return Engine.nodeVolunteerStart(args.optString("addr", "auto-hotspot"), tokenPath);
+                    case "node.status":
+                        return Engine.nodeStatus();
                     default:
                         return "{\"ok\":false,\"error\":\"unknown method: " + method + "\"}";
                 }
-            } catch (Throwable t) {
-                return "{\"ok\":false,\"error\":\"" + t + "\"}";
+            } catch (Exception e) {
+                return "{\"ok\":false,\"error\":\"" + e + "\"}";
             }
         }
     }
 
-    /**
-     * Wi-Fi state for the Online-Mode guardrail. The guardrail is enforced
-     * here (native side) as well as displayed in the UI: Online Mode must
-     * not run unless the active network is Wi-Fi.
-     */
+    /** Wi-Fi / cellular / none — powers the UI badge and the Wi-Fi guardrail. */
     private String netStatus() {
-        ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
-        boolean wifi = false;
-        String type = "none";
+        ConnectivityManager cm =
+                (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+        boolean wifi = false, cellular = false;
         if (cm != null) {
-            Network net = cm.getActiveNetwork();
-            if (net != null) {
-                NetworkCapabilities caps = cm.getNetworkCapabilities(net);
-                if (caps != null) {
-                    if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
-                        wifi = true;
-                        type = "wifi";
-                    } else if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) {
-                        type = "cellular";
-                    } else {
-                        type = "other";
-                    }
-                }
+            NetworkCapabilities nc = cm.getNetworkCapabilities(cm.getActiveNetwork());
+            if (nc != null) {
+                wifi = nc.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                        || nc.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET);
+                cellular = nc.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR);
             }
         }
-        return "{\"ok\":true,\"wifi\":" + wifi + ",\"type\":\"" + type + "\"}";
-    }
-
-    private static String json(String key, String value) {
-        try {
-            JSONObject o = new JSONObject();
-            o.put("ok", true);
-            o.put(key, value);
-            return o.toString();
-        } catch (Exception e) {
-            return "{\"ok\":false}";
-        }
-    }
-
-    @Override
-    public void onBackPressed() {
-        if (webView != null && webView.canGoBack()) {
-            webView.goBack();
-        } else {
-            super.onBackPressed();
-        }
+        return "{\"ok\":true,\"wifi\":" + wifi + ",\"cellular\":" + cellular + "}";
     }
 }

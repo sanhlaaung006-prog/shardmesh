@@ -3,99 +3,76 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ShardMesh — Distributed Mobile AI Inference</title>
+<title>ShardMesh</title>
 <link rel="stylesheet" href="ui.css">
 </head>
 <body>
 
-<!-- icon sprite (Material-style geometry, inline, no fonts or emoji) -->
-<svg width="0" height="0" style="position:absolute" aria-hidden="true">
-  <defs>
-    <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2 4.5 13.5H11L10 22l8.5-11.5H12L13 2z"/></symbol>
-    <symbol id="i-hub" viewBox="0 0 24 24"><path d="M12 3a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5zM5 15.5a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5zm14 0a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5zM12 8.5 7.3 14m9.4 0L12 8.5"/></symbol>
-    <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5-11-6.5z"/></symbol>
-    <symbol id="i-check" viewBox="0 0 24 24"><path d="M9.5 16.2 5.3 12l-1.4 1.4 5.6 5.6L20.1 8.4 18.7 7 9.5 16.2z"/></symbol>
-    <symbol id="i-close" viewBox="0 0 24 24"><path d="M6.4 5 5 6.4l5.6 5.6L5 17.6 6.4 19l5.6-5.6 5.6 5.6 1.4-1.4-5.6-5.6L19 6.4 17.6 5 12 10.6 6.4 5z"/></symbol>
-    <symbol id="i-back" viewBox="0 0 24 24"><path d="M20 11H7.8l5.6-5.6L12 4l-8 8 8 8 1.4-1.4L7.8 13H20v-2z"/></symbol>
-    <symbol id="i-wifi" viewBox="0 0 24 24"><path d="M12 18.5a2 2 0 1 1 0 4 2 2 0 0 1 0-4zM12 13c1.9 0 3.6.8 4.9 2l-1.8 1.8A4.2 4.2 0 0 0 12 15.5c-1.1 0-2.2.4-3.1 1.3L7.1 15A6.9 6.9 0 0 1 12 13zm0-4.5c3 0 5.8 1.2 7.8 3.2l-1.8 1.8A8.4 8.4 0 0 0 12 11c-2.3 0-4.4.9-6 2.5l-1.8-1.8A11 11 0 0 1 12 8.5zm0-4.5c4.1 0 7.9 1.6 10.8 4.4l-1.8 1.8A13 13 0 0 0 12 6c-3.6 0-6.9 1.4-9 3.8L1.2 8A15.5 15.5 0 0 1 12 4z"/></symbol>
-    <symbol id="i-cell" viewBox="0 0 24 24"><path d="M4 20h3v-6H4v6zm6.5 0h3V9h-3v11zM17 20h3V4h-3v16z"/></symbol>
-    <symbol id="i-qr" viewBox="0 0 24 24"><path d="M3 3h8v8H3V3zm2 2v4h4V5H5zm8-2h8v8h-8V3zm2 2v4h4V5h-4zM3 13h8v8H3v-8zm2 2v4h4v-4H5zm12-2h2v2h-2v-2zm2 2h2v2h-2v-2zm-2 2h2v2h-2v-2zm2 2h2v2h-2v-2zm2-4h1v2h-1v-2z"/></symbol>
-    <symbol id="i-lock" viewBox="0 0 24 24"><path d="M12 2a5 5 0 0 1 5 5v2h1a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2h1V7a5 5 0 0 1 5-5zm0 2a3 3 0 0 0-3 3v2h6V7a3 3 0 0 0-3-3zm0 10a2 2 0 0 0-1 3.7V19h2v-1.3A2 2 0 0 0 12 14z"/></symbol>
-    <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 2 10 5.5L12 13 2 7.5 12 2zm0 13 10-5.5-2.2-1.2L12 12.6 4.2 8.3 2 9.5 12 15zm0 4.5 10-5.5-2.2-1.2L12 17.1l-7.8-4.3L2 14 12 19.5z"/></symbol>
-    <symbol id="i-key" viewBox="0 0 24 24"><path d="M14 2a6 6 0 0 1 5.7 7.7L22 12l-2 2-2-2-2 2-2-2 1.3-1.3A6 6 0 0 0 9.6 9H14V2zm-2 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM4 14h2v3H4v3h3v-3h3v-3H7v-2H4v5z"/></symbol>
-    <symbol id="i-sun" viewBox="0 0 24 24"><path d="M12 7a5 5 0 1 1 0 10 5 5 0 0 1 0-10zm0-6h1v4h-1V1zm0 18h1v4h-1v-4zM1 12v-1h4v1H1zm18 0v-1h4v1h-4zM3.5 4.6l3-1.7.6.9-3 1.7-.6-.9zm13.4 13.2 3-1.7.6.9-3 1.7-.6-.9zm0-12.2.6-.9 3 1.7-.6.9-3-1.7zM4.1 18.8l.6-.9 3 1.7-.6.9-3-1.7z"/></symbol>
-    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M12.5 2a9.5 9.5 0 1 0 9.3 11.4A7.6 7.6 0 0 1 12.5 2z"/></symbol>
-    <symbol id="i-speed" viewBox="0 0 24 24"><path d="M12 4a10 10 0 0 1 9.2 6l-1.8.9A8 8 0 1 0 4.6 11l-1.8-.9A10 10 0 0 1 12 4zm4.6 4.6-4.3 4.3a2 2 0 1 0 2.1 2.1l4.3-4.3-2.1-2.1z"/></symbol>
-    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M12 4 5 11l1.4 1.4L11 7.8V20h2V7.8l4.6 4.6L19 11l-7-7z"/></symbol>
-    <symbol id="i-mark" viewBox="0 0 24 24"><path d="M12 2.5 20.5 7v10L12 21.5 3.5 17V7L12 2.5zm0 2.3L5.5 8.2v7.6L12 19.2l6.5-3.4V8.2L12 4.8zM8.6 9.4a1.6 1.6 0 1 1 0 3.2 1.6 1.6 0 0 1 0-3.2zm6.8 2.8a1.6 1.6 0 1 1 0 3.2 1.6 1.6 0 0 1 0-3.2zM12 7.8a1.6 1.6 0 1 1 0 3.2 1.6 1.6 0 0 1 0-3.2z"/></symbol>
-  </defs>
-</svg>
-
 <header class="app-bar">
   <div class="brand">
-    <svg class="ic ic-mark"><use href="#i-mark"/></svg>
+    <svg class="ic brand-ic" viewBox="0 0 24 24"><use href="#i-mark"/></svg>
     <span class="brand-name">ShardMesh</span>
   </div>
   <div class="bar-actions">
-    <span class="chip" id="netBadge">Offline · Hotspot</span>
-    <span class="chip" id="wifiBadge"><svg class="ic ic-s"><use href="#i-wifi"/></svg>Wi-Fi</span>
-    <button class="icon-btn" id="themeBtn" onclick="App.toggleTheme()" title="Toggle theme">
-      <svg class="ic" id="themeIcon"><use href="#i-moon"/></svg>
-    </button>
+    <md-assist-chip id="netBadge" label="Offline · Hotspot"></md-assist-chip>
+    <md-assist-chip id="wifiBadge" label="Wi-Fi"></md-assist-chip>
+    <md-icon-button id="themeBtn" title="Toggle theme">
+      <svg class="ic" id="themeIcon" viewBox="0 0 24 24"><use href="#i-dark_mode"/></svg>
+    </md-icon-button>
   </div>
 </header>
 
-<div class="banner" id="demoRibbon">Demo data. On a device, the Rust core connects through the WebView bridge.</div>
-
 <main>
-  <!-- ======================= ROLE PICKER ======================= -->
+  <!-- ============ ROLE PICKER ============ -->
   <section id="view-role" class="view">
     <h1>One workload. Many phones.</h1>
-    <p class="sub">ShardMesh splits AI inference into layer shards and distributes them across
-    Android phones — over a hotspot with no internet, or across cities through an
-    end-to-end-encrypted relay.</p>
+    <p class="sub">Split AI inference into layer shards and run them across Android
+    phones — on a hotspot with no internet, or across cities over an encrypted relay.</p>
     <div class="role-cards">
       <button class="role-card" onclick="App.pickRole('host')">
-        <span class="icon-well"><svg class="ic"><use href="#i-hub"/></svg></span>
+        <span class="icon-well"><svg class="ic" viewBox="0 0 24 24"><use href="#i-hub"/></svg></span>
         <h2>Host mode</h2>
-        <p>Orchestrate the mesh: import a model, partition shards, distribute work by
-        device tokens, run inference, collect results.</p>
+        <p>Import a model, partition shards, distribute work by device tokens, run
+        inference, collect results.</p>
       </button>
       <button class="role-card" onclick="App.pickRole('volunteer')">
-        <span class="icon-well"><svg class="ic"><use href="#i-bolt"/></svg></span>
+        <span class="icon-well"><svg class="ic" viewBox="0 0 24 24"><use href="#i-bolt"/></svg></span>
         <h2>Volunteer mode</h2>
-        <p>Offer compute to the mesh. Your device gets a permanent token — generated
-        once, never reset, even after reboots.</p>
+        <p>Offer compute. Your device gets a permanent token — generated once,
+        never reset.</p>
       </button>
     </div>
     <div class="chip-row">
-      <span class="chip assist">Offline — Wi-Fi hotspot (village / jungle)</span>
-      <span class="chip assist">Online — relay tunnel (city to city)</span>
+      <md-assist-chip label="Offline — Wi-Fi hotspot"></md-assist-chip>
+      <md-assist-chip label="Online — encrypted relay"></md-assist-chip>
     </div>
   </section>
 
-  <!-- ======================= HOST CONSOLE ======================= -->
+  <!-- ============ HOST CONSOLE ============ -->
   <section id="view-host" class="view hidden">
     <div class="view-head">
-      <button class="icon-btn" onclick="App.pickRole(null)" title="Back"><svg class="ic"><use href="#i-back"/></svg></button>
+      <md-icon-button onclick="App.pickRole(null)" title="Back">
+        <svg class="ic" viewBox="0 0 24 24"><use href="#i-arrow_back"/></svg>
+      </md-icon-button>
       <h1>Host console</h1>
       <div class="spacer"></div>
-      <div class="segmented" role="group" aria-label="Network mode">
-        <button class="seg on" id="tgOffline" onclick="App.setMode('offline')">Offline</button>
-        <button class="seg" id="tgOnline" onclick="App.setMode('online')">Online</button>
+      <div class="chip-select">
+        <md-filter-chip id="tgOffline" selected onclick="App.setMode('offline')">Offline</md-filter-chip>
+        <md-filter-chip id="tgOnline" onclick="App.setMode('online')">Online</md-filter-chip>
       </div>
     </div>
 
     <div class="grid">
       <div class="card">
         <h3>Session</h3>
-        <div class="kv"><span>Session</span><code id="hSession">sm-7f3a…c21</code></div>
+        <div class="kv"><span>Session</span><code id="hSession">—</code></div>
         <div class="kv"><span>Link</span><code id="hLink">LocalLink · TCP :7780</code></div>
-        <div class="kv"><span>Model</span><code>tinystories-4L-32d · 4 layers · 2.1 MB</code></div>
-        <div class="kv"><span>Model SHA</span><code id="hSha">9f2c…a7</code></div>
-        <button class="btn tonal" onclick="App.distribute()">
-          <svg class="ic ic-s"><use href="#i-layers"/></svg>Split and distribute shards
-        </button>
+        <div class="kv"><span>Model</span><code>tinystories-4L-32d · 4 layers</code></div>
+        <div class="kv"><span>Engine</span><code id="hEngine">—</code></div>
+        <md-filled-tonal-button onclick="App.distribute()">
+          <svg class="ic ic-s" viewBox="0 0 24 24"><use href="#i-layers"/></svg>
+          &nbsp;Split and distribute
+        </md-filled-tonal-button>
       </div>
 
       <div class="card">
@@ -110,9 +87,9 @@
         <h3>Shard map</h3>
         <div class="shardmap" id="shardMap"></div>
         <div class="legend">
-          <span><i class="dot a"></i>Host shard</span>
-          <span><i class="dot b"></i>Volunteer shards</span>
-          <span><i class="dot c"></i>In transit (activations)</span>
+          <span><i class="dot t1"></i>Host shard</span>
+          <span><i class="dot t2"></i>Volunteer shards</span>
+          <span><i class="dot t3"></i>In transit</span>
         </div>
       </div>
 
@@ -120,17 +97,19 @@
         <h3>Run inference</h3>
         <div class="run-row">
           <input id="hInput" value="once upon a time in a village" spellcheck="false" aria-label="Input text">
-          <button class="btn filled" onclick="App.run()">
-            <svg class="ic ic-s"><use href="#i-play"/></svg>Run
-          </button>
+          <md-filled-button onclick="App.run()">
+            <svg class="ic ic-s" viewBox="0 0 24 24"><use href="#i-play_arrow"/></svg>
+            &nbsp;Run
+          </md-filled-button>
         </div>
         <div class="pipeline" id="pipeline">
           <div class="pipe-node" id="pn0"><b>Host</b><span>embed + shard 0</span></div>
           <div class="pipe-line"><i class="pip-dot"></i></div>
-          <div class="pipe-node" id="pn1"><b>Redmi Note 13</b><span>shard 1</span></div>
+          <div class="pipe-node" id="pn1"><b>Volunteer 1</b><span>shard 1</span></div>
           <div class="pipe-line"><i class="pip-dot"></i></div>
-          <div class="pipe-node" id="pn2"><b>Galaxy A54</b><span>shard 2 + head</span></div>
+          <div class="pipe-node" id="pn2"><b>Volunteer 2</b><span>shard 2</span></div>
         </div>
+        <md-linear-progress id="runProgress" indeterminate class="hidden"></md-linear-progress>
         <div class="result" id="hResult"></div>
       </div>
 
@@ -141,47 +120,51 @@
     </div>
   </section>
 
-  <!-- ======================= VOLUNTEER DASHBOARD ======================= -->
+  <!-- ============ VOLUNTEER DASHBOARD ============ -->
   <section id="view-volunteer" class="view hidden">
     <div class="view-head">
-      <button class="icon-btn" onclick="App.pickRole(null)" title="Back"><svg class="ic"><use href="#i-back"/></svg></button>
+      <md-icon-button onclick="App.pickRole(null)" title="Back">
+        <svg class="ic" viewBox="0 0 24 24"><use href="#i-arrow_back"/></svg>
+      </md-icon-button>
       <h1>Volunteer</h1>
       <div class="spacer"></div>
-      <span class="chip" id="vStatus">Idle</span>
+      <md-assist-chip id="vStatus" label="Idle"></md-assist-chip>
     </div>
 
     <div class="grid">
       <div class="card">
         <h3>Device token — permanent</h3>
-        <div class="token-box"><code id="vToken">sm-9c41f0a7d2e6b83f15a0c7e4d92b6f81</code></div>
-        <p class="note">Generated once on this device. Never resets — survives reboots and
-        app updates. Export it as a QR code to restore the same identity even after a
-        reinstall.</p>
+        <div class="token-box"><code id="vToken">—</code></div>
+        <p class="note">Generated once on this device. Never resets — survives
+        reboots and app updates. Export the QR to restore the same identity after
+        a reinstall.</p>
         <div class="qr-row">
-          <canvas id="qrCanvas" width="120" height="120" aria-label="Token QR code"></canvas>
-          <button class="btn tonal" onclick="App.exportQr()">
-            <svg class="ic ic-s"><use href="#i-qr"/></svg>Export QR
-          </button>
+          <canvas id="qrCanvas" width="132" height="132" aria-label="Token QR code"></canvas>
+          <md-outlined-button onclick="App.exportQr()">
+            <svg class="ic ic-s" viewBox="0 0 24 24"><use href="#i-qr_code"/></svg>
+            &nbsp;Export QR
+          </md-outlined-button>
         </div>
       </div>
 
       <div class="card">
         <h3>Assignment</h3>
-        <div class="kv"><span>Shard</span><code id="vShard">shard 1 · layers 2–3</code></div>
-        <div class="kv"><span>Weights</span><code id="vWeights">0.55 MB resident</code></div>
-        <div class="kv"><span>Device</span><code>Redmi Note 13 · arm64-v8a · 6 GB</code></div>
+        <div class="kv"><span>Shard</span><code id="vShard">—</code></div>
+        <div class="kv"><span>Weights</span><code id="vWeights">—</code></div>
+        <div class="kv"><span>Device</span><code id="vDevice">—</code></div>
         <div class="kv"><span>Samples done</span><code id="vSamples">0</code></div>
         <div class="kv"><span>Throughput</span><code id="vTput">—</code></div>
       </div>
 
       <div class="card wide">
         <h3>Network and guardrail</h3>
-        <div class="kv"><span>Mode</span><code id="vMode">Offline · hotspot “VillageLab”</code></div>
-        <div class="kv"><span>Transport</span><code id="vTransport">LocalLink · TCP to 192.168.43.1:7780</code></div>
+        <div class="kv"><span>Mode</span><code id="vMode">Offline · hotspot</code></div>
+        <div class="kv"><span>Transport</span><code id="vTransport">LocalLink</code></div>
         <div class="guard" id="vGuard"></div>
-        <button class="btn tonal" onclick="App.demoGuard()">
-          <svg class="ic ic-s"><use href="#i-cell"/></svg>Simulate cellular network
-        </button>
+        <div class="guard-row">
+          <md-switch id="cellSwitch"></md-switch>
+          <span class="guard-label">Simulate cellular network</span>
+        </div>
       </div>
 
       <div class="card wide">
@@ -192,8 +175,14 @@
   </section>
 </main>
 
-<footer>ShardMesh · research software · zero budget · runs on phones you own · MIT ·
-Design follows Material Design (Apache 2.0)</footer>
+<footer>ShardMesh · research software · MIT · UI: Material Web + Material Color Utilities (Google, Apache-2.0) · Icons: Material Symbols</footer>
+
+<!-- brand mark (custom) + stock icons injected from official Material Symbols geometry -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <symbol id="i-mark" viewBox="0 0 24 24"><path d="M12 2.5 20.5 7v10L12 21.5 3.5 17V7L12 2.5zm0 2.3L5.5 8.2v7.6L12 19.2l6.5-3.4V8.2L12 4.8zM8.6 9.4a1.6 1.6 0 1 1 0 3.2 1.6 1.6 0 0 1 0-3.2zm6.8 2.8a1.6 1.6 0 1 1 0 3.2 1.6 1.6 0 0 1 0-3.2zM12 7.8a1.6 1.6 0 1 1 0 3.2 1.6 1.6 0 0 1 0-3.2z"/></symbol>
+</defs></svg>
+<script src="vendor/shardmesh-bundle.js"></script>
+<script src="icons.js"></script>
 <script src="ui.js"></script>
 </body>
 </html>

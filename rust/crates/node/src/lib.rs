@@ -3,8 +3,10 @@
 //! `LocalLink` is the offline path (TCP over a hotspot/LAN). `RemoteLink`
 //! (WSS through the relay worker) comes later behind the same `Link` trait.
 
-use std::io::{self, Read, Write};
+use std::io;
 use std::net::{TcpListener, TcpStream};
+
+pub mod sessions;
 
 pub mod token {
     use std::fs;

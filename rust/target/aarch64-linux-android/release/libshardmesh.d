@@ -1,1 +1,0 @@
-/home/user/shardmesh/rust/target/aarch64-linux-android/release/libshardmesh.so: /home/user/shardmesh/rust/crates/android/src/lib.rs /home/user/shardmesh/rust/crates/engine/src/lib.rs /home/user/shardmesh/rust/crates/node/src/lib.rs /home/user/shardmesh/rust/crates/protocol/src/lib.rs

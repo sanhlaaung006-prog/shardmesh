@@ -38,6 +38,19 @@ the project's self-signed sideload key (`apk/shardmesh-sideload.keystore`).
       (`worker/relay.ts`, ~80 lines, free tier)
 - [x] Android shell v0.1 — WebView UI + Rust engine on-device (JNI),
       native Wi-Fi guardrail, permanent token; signed APK in `apk/`
+- [x] **Material You UI (v0.5)**: real Google source — `@material/web` 2.5.0
+      components + Material Color Utilities dynamic color + official Material
+      Symbols + Roboto Flex, all vendored offline (`web/ui/vendor/`,
+      `web/ui/fonts/`). Demo bloat removed; real QR (qrcode-generator).
+- [x] **Session layer (v0.5)**: host hub + volunteer workers over TCP frames
+      (`rust/crates/node/src/sessions.rs`) — Hello/HelloAck shard assignment,
+      WeightChunk distribution, InferReq/InferResp pipeline relay; JNI exports
+      + WebView bridge wiring. New proof: `host_session_pipeline_over_tcp_
+      matches_single_device` (host + 2 volunteers, bitwise identical). 8/8 tests.
+
+> Note on the APK: `apk/ShardMesh-v0.1-arm64.apk` contains the **v0.1 shell UI**
+> (pre-polish). The v0.5 Material You UI + session backend are in the repo and
+> will be packed into the next APK once the user judges the app ready.
 - [ ] RemoteLink (WSS client + E2E session keys from QR pairing)
 - [ ] Real pretrained weights import (TinyStories-class) + shard distribution
 

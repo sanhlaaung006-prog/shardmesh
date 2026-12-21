@@ -4,7 +4,7 @@
 
 use engine::make_model;
 use node::{listen, Link, LocalLink};
-use protocol::{frame, Message};
+use protocol::Message;
 use std::io;
 use std::thread;
 
