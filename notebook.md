@@ -7,3 +7,8 @@
 - Proof result: `distributed_pipeline_over_tcp_matches_single_device` — host + volunteer over real TCP, 4 layers split 2+2, logits BITWISE IDENTICAL to single-device forward. 7/7 tests green. TS: protocol types + CF relay worker (wss rendezvous/relay, presence map).
 - Bugs fixed along the way: gelu ref-mult typo; debug overflow in token rng (wrapping_mul); test applied LM head from wrong shard (head rides with last shard per design).
 - Next: Android shell (UI host/volunteer, ConnectivityManager Wi-Fi guardrail, QR pairing + token export, JNI bridge), RemoteLink WSS client + E2E keys, real pretrained weights import, APK build via the phone-deployment pipeline.
+
+## 2026-12-21 v0.2 — frontend UI + Rattle decision
+- Frontend UI built (web/ui): role picker (Host/Volunteer), host console (session, volunteer table, shard map, animated pipeline runner with logits results, events log), volunteer dashboard (permanent token + QR export placeholder, assignment/stats, Wi-Fi-only guardrail demo with cellular simulation), dark theme mobile-first, App.bridge() adapter (JNI in WebView / demo mock in browser). Live-preview served on :8877; pushed `42acced`.
+- User asked to "rewrite into Rattle" — identified as Anthropic's Rattle (released 2026-12-17, Rust-like + AnTT formal verification). Critical constraint surfaced: x86-64 Linux only (cannot target Android/ARM) + 4–6h toolchain bootstrap on 12-core Linux. Asked user how to proceed; decision: **skip Rattle for now** — keep Rust/TS implementation, revisit Rattle as a verified research appendix once the app works end-to-end.
+- Next: Android shell (Host/Volunteer UI into WebView, ConnectivityManager guardrail, QR pairing, JNI bridge), RemoteLink WSS client + E2E keys, real pretrained weights.
