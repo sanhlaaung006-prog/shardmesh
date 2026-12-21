@@ -110,6 +110,139 @@ const App = (() => {
     }
   }
 
+  // ---------- beginner guide: always says what to do next ----------
+  function nextNote(id, html) {
+    const el = $(id);
+    if (!el) return;
+    el.innerHTML = `<svg class="ic ic-s" viewBox="0 -960 960 960"><path d="M647-440H200v-80h447L424-742l57-57 320 320-320 320-57-57 223-224Z"/></svg> <b>Next:</b> ${html}`;
+    el.classList.remove('hidden');
+    el.classList.add('flash');
+    setTimeout(() => el.classList.remove('flash'), 1200);
+  }
+
+  function focusEl(id) {
+    const el = $(id);
+    if (!el) return;
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    el.focus();
+  }
+
+  function renderGuide(st, mesh) {
+    const card = $('guideCard');
+    if (!card) return;
+    st = st || {};
+    const peers = (mesh && mesh.peers || []).filter((p) => p.connected).length;
+    const runs = st.runs || 0;
+    const steps = [
+      {
+        title: 'Load a model',
+        done: !!st.model_loaded,
+        how: 'Search Hugging Face or paste a <code>.gguf</code> path in the Model card below.',
+        btn: 'Search models', act: "App.guideSearch()",
+      },
+      {
+        title: 'Add a helper device',
+        done: peers > 0 || state.guideSolo,
+        how: state.guideSolo
+          ? 'Running solo. You can add helpers any time.'
+          : 'On another phone or laptop, open ShardMesh, choose <b>Lend a hand</b>, and paste its ID in the Devices card.',
+        btn: 'Paste a helper ID', act: "App.guidePair()",
+      },
+      {
+        title: 'Connect and split the layers',
+        done: st.distributed || state.guideSolo,
+        how: state.guideSolo
+          ? 'Not needed for solo runs.'
+          : 'One tap — it connects every helper and divides the model between them.',
+        btn: 'Auto-connect and split', act: "App.autoConnect()",
+      },
+      {
+        title: 'Run your first test',
+        done: runs > 0,
+        how: 'Type anything in Run inference and press Run. The whole mesh works on it.',
+        btn: 'Run a quick test', act: "App.guideRun()",
+      },
+      {
+        title: 'Reach devices in other cities (optional)',
+        done: false, optional: true,
+        how: 'Open a tunnel in Settings — helpers anywhere can then join with the same IDs.',
+        btn: 'Go to settings', act: "App.guideTunnel()",
+      },
+    ];
+    const firstOpen = steps.findIndex((s) => !s.done && !s.optional);
+    const allCoreDone = firstOpen === -1;
+    const num = (i) => (steps[i].done
+      ? '<span class="gnum done"><svg class="ic ic-s" viewBox="0 0 24 24"><use href="#i-check"/></svg></span>'
+      : `<span class="gnum ${i === firstOpen ? 'now' : ''}">${i + 1}</span>`);
+
+    card.innerHTML = `
+      <h3>Setup guide — ${allCoreDone ? 'all done' : `step ${firstOpen + 1} of 4`}</h3>
+      <div class="gsteps">
+        ${steps.map((s, i) => `
+          <div class="gstep ${s.done ? 'done' : ''} ${i === firstOpen ? 'current' : ''}">
+            ${num(i)}
+            <div class="gbody">
+              <div class="gtitle">${s.title}${s.optional ? ' <em class="gopt">optional</em>' : ''}</div>
+              ${(i === firstOpen || (allCoreDone && s.optional && i === 4)) ? `<div class="ghow">${s.how}</div>` : ''}
+            </div>
+            ${(i === firstOpen || (allCoreDone && s.optional && i === 4))
+              ? `<md-filled-button onclick="${s.act}">${s.btn}</md-filled-button>` : ''}
+          </div>`).join('')}
+      </div>
+      ${allCoreDone ? `<div class="gallset">You're set — ${peers > 0 ? `the mesh is live with ${peers} helper(s)` : 'the node is running solo'}. Ask the assistant anything, or open a tunnel for other cities.</div>` : ''}
+      ${!state.guideSolo && peers === 0 && !st.model_loaded ? '' : ''}
+      ${state.guideSolo ? '' : (peers === 0 ? `<div class="hint">No other device around? <a href="#" onclick="App.guideSolo();return false">Run solo for now</a></div>` : '')}
+    `;
+  }
+
+  function guideSolo() {
+    state.guideSolo = true;
+    refreshAll();
+    nextNote('runNext', 'Solo mode. Load a model (or it may already be loaded) and hit Run.');
+  }
+  function guideSearch() {
+    focusEl('searchQ');
+    nextNote('modelNext', 'Type a model name (e.g. <code>SmolLM2</code>) and press Search — or paste a local .gguf path below and press Load.');
+  }
+  function guidePair() {
+    focusEl('pairToken');
+    nextNote('meshNext', "On the helper device: open ShardMesh, choose <b>Lend a hand</b>, tap <b>Copy ID</b>, then paste it here and press <b>Add helper</b>.");
+  }
+  function guideRun() {
+    $('prompt').value = $('prompt').value || 'Once upon a time, in a small village,';
+    return run();
+  }
+  function guideTunnel() {
+    const el = $('tunnelProv');
+    if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); el.focus(); }
+    nextNote('runNext', 'Pick <b>Cloudflare Tunnel</b> and press <b>Start</b> — you get a public address in seconds.');
+  }
+
+  function renderHelperGuide(v) {
+    const card = $('helperGuide');
+    if (!card || !v) return;
+    const steps = [
+      { title: 'Copy your permanent ID', done: true, how: 'It never changes — safe to share with the person running the show.' },
+      { title: 'Give the ID to the conductor', done: v.connected, how: 'Show the QR or tap <b>Copy ID</b> and send it to them. They add it once.' },
+      { title: 'Keep this app open — that is all', done: v.connected && v.has_shard, how: 'It runs quietly in the background and joins automatically whenever there is work.' },
+    ];
+    const firstOpen = steps.findIndex((s) => !s.done);
+    card.innerHTML = `
+      <h3>How this works — ${firstOpen === -1 ? 'all done' : `step ${firstOpen + 1} of 3`}</h3>
+      <div class="gsteps">
+        ${steps.map((s, i) => `
+          <div class="gstep ${s.done ? 'done' : ''} ${i === firstOpen ? 'current' : ''}">
+            ${s.done ? '<span class="gnum done"><svg class="ic ic-s" viewBox="0 0 24 24"><use href="#i-check"/></svg></span>' : `<span class="gnum ${i === firstOpen ? 'now' : ''}">${i + 1}</span>`}
+            <div class="gbody">
+              <div class="gtitle">${s.title}</div>
+              ${(i === firstOpen || firstOpen === -1) ? `<div class="ghow">${s.how}</div>` : ''}
+            </div>
+          </div>`).join('')}
+      </div>
+      ${firstOpen === -1 ? '<div class="gallset">You\'re in the mesh. Nothing else to do — keep this app open.</div>' : ''}
+    `;
+  }
+
   // ---------- refresh loops ----------
   async function refreshAll() {
     const [tok, status, net, mesh, tun] = await Promise.all([
@@ -129,6 +262,7 @@ const App = (() => {
       renderTunnel(tun);
       renderStatus(status);
       refreshEngines();
+      renderGuide(status, mesh);
     }
   }
 
@@ -138,6 +272,7 @@ const App = (() => {
     txt('helperStatus', v.connected ? 'joined a mesh' : (v.status || 'listening'));
     txt('helperWork', v.has_shard ? `layers of the shared model (${v.layers} layers in hand)` : 'nothing yet');
     txt('helperSteps', String(v.steps || 0));
+    renderHelperGuide(v);
     const net = await api('net.status');
     if (net && net.ip) txt('helperAddr', net.ip);
   }
@@ -272,6 +407,7 @@ const App = (() => {
       txt('mLicense', r.license);
       txt('mArch', `llama · ${r.layers} layers · d${r.d_model} · ${r.heads} heads (${r.kv_heads} KV) · ffn ${r.ffn} · vocab ${r.vocab}`);
       txt('mBytes', (r.param_bytes / 1e6).toFixed(1) + ' MB in ' + r.load_ms + ' ms');
+      nextNote('modelNext', 'Model is ready. Add a helper in the Devices card — or <a href="#" onclick="App.guideSolo();return false">run solo</a> and skip to testing.');
     } else {
       show('modelEmpty'); hide('modelInfo');
       $('modelEmpty').textContent = 'Load failed: ' + (r.error || 'unknown error');
@@ -292,6 +428,7 @@ const App = (() => {
     if (!t) return;
     await api('mesh.add', { token: t });
     $('pairToken').value = '';
+    nextNote('meshNext', 'Paired. When that device is online it joins by itself — or press <b>Auto-connect and split</b> right here.');
     refreshAll();
   }
 
@@ -305,6 +442,11 @@ const App = (() => {
         <b>${s.step}</b><span>${s.detail}</span><em>${s.ms} ms</em>
       </div>`).join('') || `<div class="hint">${r.error || ''}</div>`;
     $('distResult').textContent = r.ok ? 'layers split across the mesh' : '';
+    if (r.ok) {
+      nextNote('meshNext', 'Layers are split. Now try it: type a prompt in <b>Run inference</b> and press Run.');
+    } else {
+      nextNote('meshNext', (r.error || 'Connect failed') + ' — make sure a helper is paired and online, then try again.');
+    }
     refreshAll();
   }
 
@@ -330,6 +472,7 @@ const App = (() => {
         <div class="stage-track"><div class="stage-fill" style="width:${(100 * s.ms / max).toFixed(1)}%"></div></div>
         <span class="stage-ms">${s.ms} ms</span>
       </div>`).join('');
+    nextNote('runNext', `That was real inference on <b>${r.device}</b>. Add more helpers to go faster, or open a tunnel for other cities.`);
     refreshAll();
   }
 
@@ -355,6 +498,9 @@ const App = (() => {
     if (!r.ok) { txt('tunnelState', 'failed: ' + (r.error || '?')); return; }
     if (r.url) $('tunnelUrl').innerHTML = `<a href="${r.url}" target="_blank" rel="noopener">${r.url}</a>`;
     txt('tunnelState', r.state || 'starting');
+    nextNote('runNext', r.url
+      ? `Tunnel is live at <b>${r.url}</b>. Helpers in other cities can now join with their IDs.`
+      : 'Tunnel is starting — the public address appears here in a few seconds.');
     refreshAll();
   }
 
@@ -476,6 +622,7 @@ const App = (() => {
     searchModels, showFiles, downloadModel, pairDevice, autoConnect,
     selectEngine, tunnelStart, tunnelStop,
     toggleChat, chatSay, chatSend,
+    guideSolo, guideSearch, guidePair, guideRun, guideTunnel,
   };
 })();
 

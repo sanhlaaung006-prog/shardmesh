@@ -58,6 +58,7 @@
     or across cities.</p>
 
     <div class="grid">
+      <div class="card wide guide" id="helperGuide"></div>
       <div class="card wide identity-hero">
         <h3>Your permanent ID</h3>
         <div class="token-big"><code id="helperToken">—</code></div>
@@ -98,6 +99,9 @@
 
     <div class="grid">
 
+      <!-- SETUP GUIDE -->
+      <div class="card wide guide" id="guideCard"></div>
+
       <!-- DEVICES -->
       <div class="card wide">
         <h3>Devices — who's working, who's idle</h3>
@@ -112,6 +116,7 @@
           <md-filled-tonal-button onclick="App.pairDevice()">Add helper</md-filled-tonal-button>
           <md-outlined-button onclick="App.autoConnect()">Auto-connect &amp; split</md-outlined-button>
         </div>
+        <div id="meshNext" class="next-note hidden"></div>
         <div id="autoSteps" class="steps"></div>
         <div id="distResult" class="note"></div>
       </div>
@@ -143,6 +148,7 @@
             <md-outlined-button onclick="App.unloadModel()">Unload model</md-outlined-button>
           </div>
         </div>
+        <div id="modelNext" class="next-note hidden"></div>
       </div>
 
       <!-- ENGINE -->
@@ -172,6 +178,7 @@
           <div class="kv"><span>Executed on</span><code id="rDevice">—</code></div>
           <div class="stage-bars" id="stageBars"></div>
         </div>
+        <div id="runNext" class="next-note hidden"></div>
         <details class="plan">
           <summary>Automation planner (deterministic LLM)</summary>
           <div class="plan-row">

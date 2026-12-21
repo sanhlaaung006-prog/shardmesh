@@ -571,6 +571,8 @@ fn peer_loop(host: Arc<HostState>, mut stream: TcpStream) {
 }
 
 /// Ship every peer its layer range as raw quantized tensors.
+static DISTRIBUTED: AtomicU64 = AtomicU64::new(0); // transferred bytes on last distribute
+
 pub fn distribute() -> String {
     let Some(host) = HOST.lock().unwrap().clone() else {
         return "{\"ok\":false,\"error\":\"load a model first\"}".into();
@@ -637,6 +639,7 @@ pub fn distribute() -> String {
             }
         }
     }
+    DISTRIBUTED.store(total_bytes as u64, Ordering::SeqCst);
     format!(
         "{{\"ok\":true,\"parts\":{n_parts},\"transferred_bytes\":{total_bytes},\"transfer_ms\":{},\"detail\":\"{}\"}}",
         t0.elapsed().as_millis(),
@@ -821,9 +824,10 @@ pub fn status() -> String {
         };
         let load_ms = h.model_load_ms.lock().unwrap();
         let (session, port) = SESSION.lock().unwrap().clone();
+        let distributed = DISTRIBUTED.load(Ordering::SeqCst) > 0;
         return format!(
             "{{\"ok\":true,\"role\":\"host\",\"session\":\"{}\",\"port\":{port},\"model_loaded\":{has_model},\
-             \"model\":\"{}\",\"license\":\"{}\",{arch},\"load_ms\":{load_ms},\"runs\":{},\"peers\":[{}]}}",
+             \"model\":\"{}\",\"license\":\"{}\",{arch},\"load_ms\":{load_ms},\"distributed\":{distributed},\"runs\":{},\"peers\":[{}]}}",
             jesc(&session),
             jesc(&h.model_name.lock().unwrap()),
             jesc(&h.model_license.lock().unwrap()),

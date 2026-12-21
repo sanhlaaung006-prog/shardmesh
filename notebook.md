@@ -201,3 +201,30 @@ juicefs) and untouched.
 
 **Process lesson:** TWO jesc copies existed (node + server crates) — same bug in
 both; when fixing string escaping, grep for every copy of the helper.
+
+## 2026-12-21 — Beginner setup guide: components that say what to do next
+**Goal (user):** make the component steps beginner friendly — after one step is
+done, tell the user what to do next.
+
+**Setup guide (conductor):** top card, 5 steps — Load a model → Add a helper
+device → Connect and split the layers → Run your first test → Reach other cities
+(optional). Real-state driven (node.status model_loaded/runs/distributed, mesh.list
+peers, tunnel state): the current step expands with plain-language instructions and
+a one-tap button (focuses the right input or runs the action). Completed steps get
+green checks + strikethrough; "You're set" banner when the core is done. Solo path
+("No other device around? Run solo for now") skips helper+distribute steps.
+
+**Next-step nudges:** every completed action leaves a highlighted "Next:" strip in
+its own card (model loaded → add a helper; helper paired → auto-connect; layers
+split → run a test; run done → add helpers or open a tunnel; tunnel up → share the
+URL) with clickable shortcuts.
+
+**Helper guide:** 3 steps — Copy your permanent ID → Give it to the conductor →
+Keep this app open. Advances live from volunteer.status (connected, has_shard);
+end state: "You're in the mesh. Nothing else to do."
+
+**Backend:** node.status now includes `distributed` (set on successful
+distribute) so the guide survives page reloads. jsdom smoke drove the full
+advance: step 3 → 4 → all done with correct notes; helper guide stepped to 2 of 3.
+One fix: guideRun must return the run() promise so callers can await completion.
+Screenshots re-taken with the guide in frame.

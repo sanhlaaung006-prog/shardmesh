@@ -322,3 +322,50 @@ html[data-theme="dark"] .st-working { background: #1d5726; color: #c4f0c8; }
 .chat-input input {
   flex: 1; border-radius: 999px; padding: 10px 16px;
 }
+
+/* ---- setup guide ---- */
+.guide h3 { margin-bottom: 10px; }
+.gsteps { display: flex; flex-direction: column; gap: 6px; }
+.gstep {
+  display: flex; align-items: center; gap: 12px;
+  padding: 9px 12px; border-radius: 14px;
+  background: var(--md-sys-color-surface-container);
+}
+.gstep.current {
+  background: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-primary-container);
+  outline: 2px solid var(--md-sys-color-primary);
+}
+.gstep.done .gtitle { opacity: .65; text-decoration: line-through; text-decoration-thickness: 1px; }
+.gnum {
+  flex-shrink: 0; width: 26px; height: 26px; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 12px; font-weight: 700;
+  background: var(--md-sys-color-surface-container-highest);
+  color: var(--md-sys-color-on-surface-variant);
+}
+.gnum.now { background: var(--md-sys-color-primary); color: var(--md-sys-color-on-primary); }
+.gnum.done { background: #c4f0c8; color: #0b3d16; }
+html[data-theme="dark"] .gnum.done { background: #1d5726; color: #c4f0c8; }
+.gbody { flex: 1; }
+.gtitle { font-size: 13px; font-weight: 600; }
+.gopt { font-style: normal; font-weight: 400; opacity: .7; font-size: 11px; }
+.ghow { font-size: 12px; margin-top: 2px; opacity: .9; }
+.gallset {
+  margin-top: 10px; padding: 10px 14px; border-radius: 12px;
+  background: var(--md-sys-color-tertiary-container);
+  color: var(--md-sys-color-on-tertiary-container); font-size: 12.5px;
+}
+.next-note {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  margin: 8px 0 2px; padding: 8px 12px; border-radius: 12px;
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container); font-size: 12px;
+}
+.next-note svg { color: var(--md-sys-color-primary); }
+.next-note.flash { animation: flashbg 1.2s ease; }
+@keyframes flashbg {
+  0% { transform: scale(1); }
+  25% { transform: scale(1.015); filter: brightness(1.08); }
+  100% { transform: scale(1); }
+}
