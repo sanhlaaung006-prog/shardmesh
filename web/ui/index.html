@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ShardMesh — Distributed Mobile AI Inference</title>
+<link rel="stylesheet" href="ui.css">
+</head>
+<body>
+<header>
+  <div class="logo"><span class="logo-glyph">⬡</span> Shard<span class="accent">Mesh</span></div>
+  <div class="head-right">
+    <span class="badge" id="netBadge">Offline · Hotspot</span>
+    <span class="badge wifi" id="wifiBadge">Wi-Fi ✓</span>
+    <span class="badge ver">v0.2 · research</span>
+  </div>
+</header>
+
+<div class="demo-ribbon" id="demoRibbon">Demo data — the Rust core connects through the WebView bridge for live sessions</div>
+
+<main>
+  <!-- ======================= ROLE PICKER ======================= -->
+  <section id="view-role" class="view">
+    <h1>One workload. Many phones.</h1>
+    <p class="sub">ShardMesh splits AI inference into layer shards and distributes them
+    across Android phones — over a hotspot with no internet, or across cities through
+    an end-to-end-encrypted relay.</p>
+    <div class="role-cards">
+      <button class="role-card" onclick="App.pickRole('host')">
+        <div class="role-icon">⌘</div>
+        <h2>Host Mode</h2>
+        <p>Orchestrate the mesh: import a model, partition shards, distribute work
+        by device tokens, run inference, collect results.</p>
+      </button>
+      <button class="role-card" onclick="App.pickRole('volunteer')">
+        <div class="role-icon">⚡</div>
+        <h2>Volunteer Mode</h2>
+        <p>Offer compute to the mesh. Your device gets a <b>permanent token</b> —
+        generated once, never reset, even after reboots.</p>
+      </button>
+    </div>
+    <div class="mode-row">
+      <div class="mode-chip" id="modeOffline">Offline · Wi-Fi hotspot (village / jungle)</div>
+      <div class="mode-chip" id="modeOnline">Online · relay tunnel (city to city)</div>
+    </div>
+  </section>
+
+  <!-- ======================= HOST CONSOLE ======================= -->
+  <section id="view-host" class="view hidden">
+    <div class="view-head">
+      <button class="back" onclick="App.pickRole(null)">←</button>
+      <h1>Host Console</h1>
+      <div class="spacer"></div>
+      <div class="net-toggle">
+        <button class="toggle on" id="tgOffline" onclick="App.setMode('offline')">Offline</button>
+        <button class="toggle" id="tgOnline" onclick="App.setMode('online')">Online</button>
+      </div>
+    </div>
+
+    <div class="grid">
+      <div class="card">
+        <h3>Session</h3>
+        <div class="kv"><span>Session</span><code id="hSession">sm-7f3a…c21</code></div>
+        <div class="kv"><span>Link</span><code id="hLink">LocalLink · TCP :7780</code></div>
+        <div class="kv"><span>Model</span><code>tinystories-4L-32d · 4 layers · 2.1 MB</code></div>
+        <div class="kv"><span>Model SHA</span><code id="hSha">9f2c…a7</code></div>
+        <button class="btn" onclick="App.distribute()">Split &amp; distribute shards</button>
+      </div>
+
+      <div class="card">
+        <h3>Mesh — volunteers</h3>
+        <table class="tbl" id="volTable">
+          <thead><tr><th>Device</th><th>Token</th><th>Shard</th><th>Status</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+
+      <div class="card wide">
+        <h3>Shard map</h3>
+        <div class="shardmap" id="shardMap"></div>
+        <div class="legend">
+          <span class="lg a">host shard</span>
+          <span class="lg b">volunteer shards</span>
+          <span class="lg c">in transit (activations)</span>
+        </div>
+      </div>
+
+      <div class="card wide">
+        <h3>Run inference</h3>
+        <div class="run-row">
+          <input id="hInput" value="once upon a time in a village" spellcheck="false">
+          <button class="btn primary" onclick="App.run()">Run ▸</button>
+        </div>
+        <div class="pipeline" id="pipeline">
+          <div class="pipe-node" id="pn0"><b>Host</b><span>embed + shard 0</span></div>
+          <div class="pipe-edge"></div>
+          <div class="pipe-node" id="pn1"><b>Redmi Note 13</b><span>shard 1</span></div>
+          <div class="pipe-edge"></div>
+          <div class="pipe-node" id="pn2"><b>Galaxy A54</b><span>shard 2 + head</span></div>
+        </div>
+        <div class="result" id="hResult"></div>
+      </div>
+
+      <div class="card wide">
+        <h3>Events</h3>
+        <div class="log" id="hLog"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ======================= VOLUNTEER DASHBOARD ======================= -->
+  <section id="view-volunteer" class="view hidden">
+    <div class="view-head">
+      <button class="back" onclick="App.pickRole(null)">←</button>
+      <h1>Volunteer</h1>
+      <div class="spacer"></div>
+      <span class="badge" id="vStatus">idle</span>
+    </div>
+
+    <div class="grid">
+      <div class="card">
+        <h3>Device token — permanent</h3>
+        <div class="token-box"><code id="vToken">sm-9c41f0a7d2e6b83f15a0c7e4d92b6f81</code></div>
+        <p class="note">Generated once on this device. Never resets — survives reboots
+        and app updates. Export it as a QR to restore the same identity even after a
+        reinstall.</p>
+        <div class="qr-row">
+          <canvas id="qrCanvas" width="120" height="120"></canvas>
+          <button class="btn" onclick="App.exportQr()">Export QR</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Assignment</h3>
+        <div class="kv"><span>Shard</span><code id="vShard">shard 1 · layers 2–3</code></div>
+        <div class="kv"><span>Weights</span><code id="vWeights">0.55 MB resident</code></div>
+        <div class="kv"><span>Device</span><code>Redmi Note 13 · arm64-v8a · 6 GB</code></div>
+        <div class="kv"><span>Samples done</span><code id="vSamples">0</code></div>
+        <div class="kv"><span>Throughput</span><code id="vTput">—</code></div>
+      </div>
+
+      <div class="card wide">
+        <h3>Network &amp; guardrail</h3>
+        <div class="kv"><span>Mode</span><code id="vMode">Offline · hotspot “VillageLab”</code></div>
+        <div class="kv"><span>Transport</span><code id="vTransport">LocalLink · TCP to 192.168.43.1:7780</code></div>
+        <div class="guard" id="vGuard">✓ Online Mode is Wi-Fi only — this device is on Wi-Fi, so Online Mode is permitted.</div>
+        <button class="btn" onclick="App.demoGuard()">Simulate cellular network</button>
+      </div>
+
+      <div class="card wide">
+        <h3>Activity</h3>
+        <div class="log" id="vLog"></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>ShardMesh · research software · $0 budget · runs on phones you own · MIT</footer>
+<script src="ui.js"></script>
+</body>
+</html>
