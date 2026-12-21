@@ -54,7 +54,7 @@ javac --release 11 -encoding UTF-8 -cp "$AJ" -d "$TOOLS/classes" \
 
 # 3. resources + manifest + UI assets
 "$BT/aapt2" compile "$ROOT/android/res/mipmap-xxxhdpi/ic_launcher.png" -o "$TOOLS/compiled-res/"
-cp "$ROOT"/web/ui/index.html "$ROOT"/web/ui/ui.css "$ROOT"/web/ui/ui.js "$TOOLS/staging/ui/"
+cp -r "$ROOT"/web/ui/. "$TOOLS/staging/ui/"
 "$BT/aapt2" link -o "$TOOLS/base.apk" -I "$AJ" --manifest "$ROOT/android/AndroidManifest.xml" \
   "$TOOLS"/compiled-res/*.flat -A "$TOOLS/staging" --min-sdk-version 24 --target-sdk-version 34 -0 apk
 

@@ -17,14 +17,19 @@ inference, not accelerating it.
 Full design, including the P2P-mesh-vs-tunnel evaluation: 
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
-## Android APK (v0.1 shell)
+## Android APK (v0.5)
 
-**[apk/ShardMesh-v0.1-arm64.apk](apk/ShardMesh-v0.1-arm64.apk)** — 263 KB · arm64-v8a · Android 7.0+.
-The Material 3 UI runs in a WebView over the **Rust engine compiled for Android**
-(`libshardmesh.so`: engine + protocol + node + JNI bridge). Native Wi-Fi
-guardrail (ConnectivityManager) and the permanent device token live on the
-Java/Rust side. Rebuild with `bash scripts/build-android-apk.sh`. Signed with
-the project's self-signed sideload key (`apk/shardmesh-sideload.keystore`).
+**[apk/ShardMesh-v0.5-arm64.apk](apk/ShardMesh-v0.5-arm64.apk)** — arm64-v8a · Android 7.0+ · `io.shardmesh` v0.5 (versionCode 5).
+The Material You UI (`@material/web` + Material Color Utilities + Material
+Symbols + Roboto Flex, all bundled offline) runs in a WebView over the **Rust
+engine + session layer compiled for Android** (`libshardmesh.so`: engine,
+protocol, node sessions, JNI bridge). Native Wi-Fi guardrail
+(ConnectivityManager), permanent device token, and the real host/volunteer
+TCP session functions live on the Java/Rust side. Rebuild with
+`bash scripts/build-android-apk.sh` (toolchain self-fetches; see
+`scripts/fetch-android-toolchain.sh`). **Signing state: self-signed, sideload
+only** — `CN=ShardMesh Mobile` via `apk/shardmesh-sideload.keystore`; not
+store-signed.
 
 ## Status (v0.1 — core proven)
 
@@ -47,10 +52,8 @@ the project's self-signed sideload key (`apk/shardmesh-sideload.keystore`).
       WeightChunk distribution, InferReq/InferResp pipeline relay; JNI exports
       + WebView bridge wiring. New proof: `host_session_pipeline_over_tcp_
       matches_single_device` (host + 2 volunteers, bitwise identical). 8/8 tests.
-
-> Note on the APK: `apk/ShardMesh-v0.1-arm64.apk` contains the **v0.1 shell UI**
-> (pre-polish). The v0.5 Material You UI + session backend are in the repo and
-> will be packed into the next APK once the user judges the app ready.
+- [x] **APK v0.5 shipped** (`apk/ShardMesh-v0.5-arm64.apk`, self-signed
+      sideload): Material You UI assets + session backend on-device.
 - [ ] RemoteLink (WSS client + E2E session keys from QR pairing)
 - [ ] Real pretrained weights import (TinyStories-class) + shard distribution
 

@@ -1,0 +1,6 @@
+{
+  "name": "shardmesh",
+  "version": "0.5",
+  "private": true,
+  "description": "ShardMesh — distributed mobile AI inference (research)"
+}
