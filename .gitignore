@@ -2,3 +2,4 @@ target/
 *.rmeta
 models/
 *.token
+tools/cloudflared
