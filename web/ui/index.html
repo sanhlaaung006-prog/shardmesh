@@ -215,6 +215,33 @@
       <md-text-button onclick="App.chooseRole('helper')">Switch this device to Lend-a-hand mode</md-text-button>
     </div>
   </section>
+  <!-- ============ ASSISTANT (all views) ============ -->
+  <button id="fabAsk" class="fab" onclick="App.toggleChat()" title="Ask ShardMesh">
+    <svg class="ic" viewBox="0 -960 960 960"><path d="M240-400h320v-80H240v80Zm0-120h480v-80H240v80Zm0-120h480v-80H240v80ZM800-80q-83 0-141.5-58.5T600-280q0-40 15-76t41-63l-24-24q-10-10-4-26t22-22l108-28q6-2 12 0t10 6l24 24q14 14 10 32t-22 22l-25 7q22 26 34.5 58T880-280q0 83-58.5 141.5T680-80H80Zm-520 0q-33 0-56.5-23.5T200-160v-560q0-33 23.5-56.5T280-800h560q33 0 56.5 23.5T920-720v248q0 8-6 14t-14 6h-8q-8 0-14-6t-6-14v-248H280v560h248q8 0 14 6t6 14v8q0 8-6 14t-14 6H280Z"/></svg>
+  </button>
+
+  <section id="chatPanel" class="chat-panel hidden">
+    <div class="chat-head">
+      <div>
+        <b>ShardMesh Assistant</b>
+        <div class="hint">Ask in plain words — it does the work.</div>
+      </div>
+      <md-icon-button onclick="App.toggleChat()" title="Close">
+        <svg class="ic" viewBox="0 0 24 24"><use href="#i-close"/></svg>
+      </md-icon-button>
+    </div>
+    <div id="chatLog" class="chat-log">
+      <div class="msg bot">Hi. I run this mesh for you. Try: <a href="#" onclick="App.chatSay('load smollm2');return false">load smollm2</a>,
+        <a href="#" onclick="App.chatSay('connect everything and split the layers');return false">connect everything</a>,
+        <a href="#" onclick="App.chatSay('who is working?');return false">who is working</a>,
+        <a href="#" onclick="App.chatSay('start a cloudflare tunnel');return false">start a tunnel</a>.</div>
+    </div>
+    <div class="chat-input">
+      <input id="chatText" placeholder="e.g. load smollm2 and run a test" spellcheck="false" aria-label="Message">
+      <md-filled-button onclick="App.chatSend()">Send</md-filled-button>
+    </div>
+  </section>
+
 </main>
 
 <footer>ShardMesh · research software · MIT · GGUF inference engine · UI: Material Web + Material Color Utilities (Google, Apache-2.0) · Icons: Material Symbols</footer>

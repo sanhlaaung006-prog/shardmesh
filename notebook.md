@@ -158,3 +158,46 @@ opaque origins (also breaks private-mode browsers) — try/catch now.
 **Demo state:** conductor :8877 + helper :8878 running; helper working status
 verified live ("working · shard 1 · 158 ms" during inference; helper saw
 "shard ready: layers 15..30", 13 steps).
+
+## 2026-12-21 — Agentic assistant + real screenshots
+**Goal (user):** screenshots of the UI, clean up unused servers, and an agentic AI
+that answers in natural language and performs tasks with no manual steps.
+
+**Agentic assistant (`agent.chat`):** deterministic NL task engine in the server —
+instant, offline, exact. Splits messages into clauses ("and"/"then"/";") and runs
+each as a real action: load/unload models (checks models/ locally first, falls back
+to HF search), HF search, download (picks best-matching quant, auto-loads on
+finish), pair/remove helpers by token, auto.connect, distribute, host.run (extracts
+prompt + temperature), engine.list/select, tunnel start/stop/status,
+planner.plan, status/who-is-working summaries, identity. Replies are natural
+language + a per-action log. Verified live: "connect everything and split the
+layers" → auto.connect + host.distribute (56.5 MB); "run a story about a fox" →
+distributed (2 nodes) generation; "unload the model" / "load smollm2" → local
+lookup + load; "search for llama 3 gguf" → real bartowski repo list.
+
+**Assistant UI:** FAB + bottom-sheet chat panel on every view (Material You),
+suggestion links, action log lines, async download tracking with auto-load.
+
+**Bugs found by demo testing (both fatal to the agent):**
+1. jesc in BOTH crates escaped quotes/backslashes but NOT control chars — model
+   text with newlines produced invalid JSON (raw 0x0A inside strings), so every
+   text extraction silently returned "". Fixed jesc (node + server) to escape
+   \n \r \t. Verified valid JSON + full replies after.
+2. status() lacked model architecture fields — boot-loaded model showed
+   "Architecture —" in the UI. Added layers/d_model/heads/kv_heads/ffn/vocab/
+   ctx/param_bytes/load_ms to node.status; UI fills the Model card on poll.
+
+**Screenshots (real, headless Chromium via playwright-core + chromium-headless-
+shell, served from the LIVE node with live data):** screenshots/01-onboarding.png,
+02-helper.png (permanent ID + QR + background service), 03-conductor.png (devices
+board with status badges, full model card, engines, tunnels), 04-assistant.png
+(chat executing "connect everything and run a test" with ✓ auto.connect ✓ host.run
+while the helper badge reads "working · shard 1 · 79 ms").
+
+**Server cleanup:** audited processes — only the demo stack runs (conductor
+:8877, helper :8878, cloudflared tunnel). No stale shardmesh/python/npm servers
+of ours; everything else is platform infrastructure (jupyter, arena-runner,
+juicefs) and untouched.
+
+**Process lesson:** TWO jesc copies existed (node + server crates) — same bug in
+both; when fixing string escaping, grep for every copy of the helper.

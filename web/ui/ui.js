@@ -149,6 +149,10 @@ const App = (() => {
       hide('modelEmpty'); show('modelInfo');
       txt('mName', st.model || '—');
       txt('mLicense', st.license || '—');
+      if (st.d_model) {
+        txt('mArch', `llama · ${st.layers} layers · d${st.d_model} · ${st.heads} heads (${st.kv_heads} KV) · ffn ${st.ffn} · vocab ${st.vocab}`);
+        txt('mBytes', (st.param_bytes / 1e6).toFixed(1) + ' MB in ' + st.load_ms + ' ms');
+      }
     } else {
       show('modelEmpty'); hide('modelInfo');
     }
@@ -393,6 +397,64 @@ const App = (() => {
     txt('helperStatus', 'ID copied');
   }
 
+  // ---------- assistant ----------
+  function toggleChat() {
+    const p = $('chatPanel');
+    p.classList.toggle('hidden');
+    if (!p.classList.contains('hidden')) $('chatText').focus();
+  }
+
+  function addMsg(kind, html) {
+    const div = document.createElement('div');
+    div.className = 'msg ' + kind;
+    div.innerHTML = html;
+    $('chatLog').appendChild(div);
+    $('chatLog').scrollTop = $('chatLog').scrollHeight;
+    return div;
+  }
+
+  function chatSay(text) {
+    $('chatText').value = text;
+    chatSend();
+  }
+
+  async function chatSend() {
+    const text = $('chatText').value.trim();
+    if (!text) return;
+    $('chatText').value = '';
+    addMsg('me', text.replace(/</g, '&lt;'));
+    const thinking = addMsg('bot', 'working on it…');
+    const r = await api('agent.chat', { message: text });
+    const acts = (r.actions || [])
+      .map((a) => `<div class="act">${a.ok ? '✓' : '✗'} ${a.action}</div>`)
+      .join('');
+    thinking.innerHTML = (r.reply || r.error || 'Something went wrong.').replace(/</g, '&lt;') +
+      (acts ? `<div class="acts">${acts}</div>` : '');
+    $('chatLog').scrollTop = $('chatLog').scrollHeight;
+    refreshAll();
+    // if an async download is running, keep an eye on it
+    const s = await api('models.download_status');
+    if (s.state === 'downloading' && !dlTimer) {
+      show('dlBox');
+      txt('dlName', s.file);
+      dlTimer = setInterval(async () => {
+        const st = await api('models.download_status');
+        const pct = st.total ? Math.min(100, Math.round(100 * st.got / st.total)) : 0;
+        $('dlBar').style.width = pct + '%';
+        txt('dlPct', st.state === 'downloading' ? `${mb(st.got)} / ${mb(st.total)} (${pct}%)` : st.state);
+        if (st.state === 'done') {
+          clearInterval(dlTimer); hide('dlBox'); dlTimer = null;
+          $('modelPath').value = st.path;
+          App.loadModel();
+          addMsg('bot', `Download finished and ${st.file} is loaded.`);
+        } else if (st.state === 'error') {
+          clearInterval(dlTimer); dlTimer = null;
+          addMsg('bot', 'Download failed: ' + (st.err || '?'));
+        }
+      }, 800);
+    }
+  }
+
   function init() {
     injectIconSymbols();
     applyTheme();
@@ -403,6 +465,7 @@ const App = (() => {
     });
     $('searchQ').addEventListener('keydown', (e) => { if (e.key === 'Enter') App.searchModels(); });
     $('pairToken').addEventListener('keydown', (e) => { if (e.key === 'Enter') App.pairDevice(); });
+    $('chatText').addEventListener('keydown', (e) => { if (e.key === 'Enter') App.chatSend(); });
     renderRole();
     refreshAll();
     setInterval(refreshAll, 5000);
@@ -412,6 +475,7 @@ const App = (() => {
     init, chooseRole, loadModel, unloadModel, run, plan, exportQr, copyToken,
     searchModels, showFiles, downloadModel, pairDevice, autoConnect,
     selectEngine, tunnelStart, tunnelStop,
+    toggleChat, chatSay, chatSend,
   };
 })();
 

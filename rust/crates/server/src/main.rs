@@ -17,7 +17,11 @@ use std::thread;
 use serde_json::{json, Value};
 
 fn jesc(s: &str) -> String {
-    s.replace('\\', "\\\\").replace('"', "\\\"")
+    s.replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\n', "\\n")
+        .replace('\r', "\\r")
+        .replace('\t', "\\t")
 }
 
 fn main() {
@@ -173,6 +177,7 @@ fn invoke(body: &str) -> String {
             a("size").as_u64().unwrap_or(0),
         ),
         "models.download_status" => dl_status(),
+        "agent.chat" => agent_chat(a("message").as_str().unwrap_or("")),
         "tunnel.start" => tunnel_start(a("provider").as_str().unwrap_or("cloudflared")),
         "tunnel.stop" => tunnel_stop(),
         "tunnel.status" => tunnel_status(),
@@ -502,6 +507,407 @@ fn which_missing(bin: &str) -> bool {
             std::env::split_paths(&p).all(|d| !d.join(bin).exists())
         })
         .unwrap_or(true)
+}
+
+// ================= agentic assistant =================
+// Natural language in -> real, executed actions out. Deterministic intent
+// engine: instant, offline, exact. Multi-clause messages run as multi-step
+// tasks ("load smollm2 and split it and run a test" = 3 actions).
+
+fn agent_chat(message: &str) -> String {
+    let msg = message.trim();
+    if msg.is_empty() {
+        return "{\"ok\":false,\"error\":\"empty message\"}".into();
+    }
+    // split into tasks on " and ", " then ", ";"
+    let lowered = msg.to_lowercase();
+    let mut clauses: Vec<String> = Vec::new();
+    let mut rest = msg;
+    let seps = [" and ", " then ", "; "];
+    loop {
+        let mut best: Option<(usize, usize)> = None; // (pos, sep len)
+        for sep in &seps {
+            if let Some(i) = rest.to_lowercase().find(sep) {
+                match best {
+                    Some((b, _)) if b <= i => {}
+                    _ => best = Some((i, sep.len())),
+                }
+            }
+        }
+        match best {
+            Some((i, len)) => {
+                clauses.push(rest[..i].trim().to_string());
+                rest = &rest[i + len..];
+            }
+            None => {
+                clauses.push(rest.trim().to_string());
+                break;
+            }
+        }
+    }
+    clauses.retain(|c| !c.is_empty());
+    let n = clauses.len();
+
+    let mut replies: Vec<String> = Vec::new();
+    let mut actions: Vec<String> = Vec::new();
+    let mut all_ok = true;
+    for (i, clause) in clauses.iter().enumerate() {
+        let (reply, ok, action) = agent_step(clause);
+        if !action.is_empty() {
+            actions.push(format!("{{\"action\":\"{}\",\"ok\":{}}}", jesc(&action), ok));
+        }
+        if !ok {
+            all_ok = false;
+        }
+        replies.push(if n > 1 { format!("{}. {}", i + 1, reply) } else { reply });
+    }
+    format!(
+        "{{\"ok\":{},\"reply\":\"{}\",\"actions\":[{}]}}",
+        all_ok,
+        jesc(&replies.join(" ")),
+        actions.join(",")
+    )
+}
+
+fn agent_step(clause: &str) -> (String, bool, String) {
+    let l = clause.to_lowercase();
+
+    // ---- help / capabilities ----
+    if l.contains("what can you") || l == "help" || l.starts_with("how do") {
+        return ("I run this mesh for you. Try things like: \"load smollm2\", \"search for llama 3 gguf\", \
+                 \"add helper sm-xxxx\", \"connect everything and split the layers\", \"run a story about a fox\", \
+                 \"start a cloudflare tunnel\", \"who is working\", \"unload the model\"."
+            .into(), true, String::new());
+    }
+
+    // ---- status / who is working ----
+    if l.contains("who") && (l.contains("work") || l.contains("device") || l.contains("idle"))
+        || l.contains("status") || l.contains("what's happening") || l.contains("whats happening")
+        || l.contains("summary") || l.contains("state of")
+    {
+        let st = node::model_sessions::status();
+        let ml = node::model_sessions::mesh_list();
+        let model = if st.contains("\"model_loaded\":true") {
+            let name = json_field(&st, "model").unwrap_or("a model".into());
+            format!("{} is loaded", name)
+        } else {
+            "no model is loaded".to_string()
+        };
+        let peers = count_matches(&ml, "\"connected\":true");
+        let working = count_matches(&ml, "\"status\":\"working\"");
+        let idle = count_matches(&ml, "\"status\":\"idle\"");
+        let offline = count_matches(&ml, "\"status\":\"offline\"");
+        return (format!(
+            "{}. {} helper(s) are in the mesh: {} working, {} idle, {} paired but offline.",
+            model, peers, working, idle, offline
+        ), true, "status".into());
+    }
+
+    // ---- identity ----
+    if l.contains("my id") || l.contains("my token") || l.contains("identity") {
+        let t = node::model_sessions::device_token();
+        return (format!("This device's permanent ID is {}. It never changes.", t), true, "device.token".into());
+    }
+
+    // ---- unload model ----
+    if l.contains("unload") || (l.contains("free") && l.contains("memory")) {
+        let r = node::model_sessions::model_unload();
+        return ("Done — the model is out of memory and the mesh is free for another one.".into(),
+            r.contains("\"ok\":true"), "model.unload".into());
+    }
+
+    // ---- tunnel control ----
+    if l.contains("tunnel") {
+        if l.contains("stop") || l.contains("close") {
+            let r = tunnel_stop();
+            return ("Tunnel stopped. The mesh is local-only again.".into(), r.contains("\"ok\":true"), "tunnel.stop".into());
+        }
+        if l.contains("status") || l.contains("url") {
+            let r = tunnel_status();
+            let url = json_field(&r, "url").unwrap_or_default();
+            let state = json_field(&r, "state").unwrap_or_default();
+            return (if url.is_empty() {
+                format!("No tunnel is up (state: {}). Say \"start a cloudflare tunnel\" to open one.", state)
+            } else {
+                format!("Tunnel is {}. Public address: {}", state, url)
+            }, true, "tunnel.status".into());
+        }
+        let prov = if l.contains("ngrok") { "ngrok" } else { "cloudflared" };
+        let r = tunnel_start(prov);
+        if r.contains("\"ok\":true") {
+            let url = json_field(&r, "url").unwrap_or_default();
+            return (format!("{} tunnel is up. Devices in other cities can reach this node at {}", prov, url),
+                true, "tunnel.start".into());
+        }
+        return (format!("Couldn't start the tunnel: {}", json_field(&r, "error").unwrap_or_default()),
+            false, "tunnel.start".into());
+    }
+
+    // ---- engine switching ----
+    if l.contains("engine") || l.contains("ollama") || l.contains("llama.cpp") || l.contains("llamacpp") {
+        if l.contains("list") || l.contains("which") {
+            let r = engine_list();
+            return (format!("Available engines: {}", r), true, "engine.list".into());
+        }
+        let id = if l.contains("ollama") { "ollama" }
+            else if l.contains("llama.cpp") || l.contains("llamacpp") { "llamacpp" }
+            else { "shardmesh" };
+        let r = engine_select(id);
+        return (if r.contains("\"ok\":true") {
+            format!("Switched inference to {}.", id)
+        } else {
+            format!("Can't switch: {}", json_field(&r, "error").unwrap_or_default())
+        }, r.contains("\"ok\":true"), "engine.select".into());
+    }
+
+    // ---- pair / unpair helpers ----
+    if (l.contains("add") || l.contains("pair") || l.contains("join")) && (l.contains("helper") || l.contains("device") || l.contains("sm-")) {
+        if let Some(tok) = extract_token(clause) {
+            let r = node::model_sessions::mesh_add(&tok);
+            return (format!("Paired {}. It will join automatically whenever it's online.", tok),
+                r.contains("\"ok\":true"), "mesh.add".into());
+        }
+        return ("Give me the helper's ID (it looks like sm-xxxx) and I'll pair it.".into(), false, String::new());
+    }
+    if (l.contains("remove") || l.contains("unpair")) && (l.contains("helper") || l.contains("device") || l.contains("sm-")) {
+        if let Some(tok) = extract_token(clause) {
+            let r = node::model_sessions::mesh_remove(&tok);
+            return (format!("Removed {} from the mesh.", tok), r.contains("\"ok\":true"), "mesh.remove".into());
+        }
+        return ("Which helper should I remove? Give me its ID.".into(), false, String::new());
+    }
+
+    // ---- connect / setup / distribute ----
+    if l.contains("connect") || l.contains("setup") || l.contains("set up") || l.contains("auto") && l.contains("mesh") {
+        let r = node::model_sessions::auto_connect();
+        let ok = r.contains("\"ok\":true");
+        let peers = node::model_sessions::peer_count();
+        return (format!("Mesh is ready — {} helper(s) connected and layers are split across them.", peers),
+            ok, "auto.connect".into());
+    }
+    if l.contains("distribute") || l.contains("split") {
+        let r = node::model_sessions::distribute();
+        return (if r.contains("\"ok\":true") {
+            let bytes = json_field(&r, "transferred_bytes").unwrap_or_default();
+            format!("Layers are split and shipped across the mesh ({} bytes transferred).", bytes)
+        } else {
+            format!("Couldn't distribute: {}", json_field(&r, "error").unwrap_or_default())
+        }, r.contains("\"ok\":true"), "host.distribute".into());
+    }
+
+    // ---- plan ----
+    if l.starts_with("plan") || l.contains("make a plan") {
+        let goal = clause.trim_start_matches(|c: char| !c.is_whitespace() && c != ' ').trim();
+        let goal = goal.strip_prefix("plan").unwrap_or(goal).trim();
+        let goal = if goal.is_empty() { "split the model across all devices" } else { goal };
+        let r = node::model_sessions::planner_plan(goal);
+        if r.contains("\"ok\":true") {
+            let text = json_field_nested(&r, "text").unwrap_or_default();
+            return (format!("Here's the deterministic plan: {}", text), true, "planner.plan".into());
+        }
+        return ("The planner needs a model loaded first — try \"load smollm2\".".into(), false, "planner.plan".into());
+    }
+
+    // ---- run inference ----
+    if l.starts_with("run") || l.starts_with("generate") || l.contains("prompt") || l.contains("ask the model") || l.contains("test") {
+        // extract prompt text
+        let mut prompt = String::new();
+        for key in ["run ", "generate ", "prompt "] {
+            if let Some(i) = l.find(key) {
+                prompt = clause[i + key.len()..].trim().to_string();
+                break;
+            }
+        }
+        if prompt.is_empty() || prompt.len() < 2 {
+            prompt = "Once upon a time, in a small village,".to_string();
+        }
+        prompt = prompt.trim_matches(|c| c == '"' || c == '\'').to_string();
+        // temp extraction
+        let mut temp = 0.0f32;
+        if let Some(i) = l.find("temp ") {
+            if let Ok(v) = l[i + 5..].split_whitespace().next().unwrap_or("").parse::<f32>() {
+                temp = v;
+            }
+        }
+        let r = node::model_sessions::run(&prompt, 24, temp);
+        return (if r.contains("\"ok\":true") {
+            let text = json_field(&r, "text").unwrap_or_default();
+            let device = json_field(&r, "device").unwrap_or_default();
+            let ms = json_field(&r, "ms_per_token").unwrap_or_default();
+            format!("Ran it on {}. The model says: \"{}\" ({} ms per token)", device, text.trim(), ms)
+        } else {
+            format!("Couldn't run: {}", json_field(&r, "error").unwrap_or_default())
+        }, r.contains("\"ok\":true"), "host.run".into());
+    }
+
+    // ---- search models ----
+    if l.starts_with("search") || (l.contains("find") && l.contains("model")) {
+        let q = clause.split_whitespace().skip(1).collect::<Vec<_>>().join(" ");
+        let q = q.strip_prefix("for ").unwrap_or(&q).trim();
+        let q = q.strip_suffix(" models").unwrap_or(q).trim();
+        if q.is_empty() {
+            return ("What should I search for? e.g. \"search for llama 3 gguf\".".into(), false, String::new());
+        }
+        let r = models_search(q);
+        return (if r.contains("\"ok\":true") {
+            let repos: Vec<String> = serde_json::from_str::<Value>(&r)
+                .ok()
+                .and_then(|v| v.get("results").and_then(|r| r.as_array()).map(|a| a.iter()
+                    .filter_map(|m| m.get("repo").and_then(|r| r.as_str()).map(|s| s.to_string()))
+                    .take(3).collect()))
+                .unwrap_or_default();
+            format!("Found {} on Hugging Face: {}. Say \"download the first one\" to get it.",
+                q, repos.join(", "))
+        } else {
+            "Search failed — check the connection.".into()
+        }, true, "models.search".into());
+    }
+
+    // ---- download (with search-in-front if needed) ----
+    if l.contains("download") || l.contains("get the model") {
+        // resolve repo+file: search, pick the best matching file
+        let q = clause.split_whitespace().skip(1).collect::<Vec<_>>().join(" ");
+        let q = q.strip_prefix("the ").unwrap_or(&q).trim();
+        if q.is_empty() || q == "first one" || q == "first" {
+            return ("Tell me which model, e.g. \"download smollm2 q8_0\".".into(), false, String::new());
+        }
+        // local already?
+        if let Some(p) = find_local_model(q) {
+            let r = node::model_sessions::load_model(&p);
+            return (if r.contains("\"ok\":true") {
+                format!("That one's already here — loaded {}.", json_field(&r, "name").unwrap_or_default())
+            } else {
+                format!("It's on disk but failed to load: {}", json_field(&r, "error").unwrap_or_default())
+            }, r.contains("\"ok\":true"), "model.load".into());
+        }
+        let r = models_search(q);
+        let repo = serde_json::from_str::<Value>(&r).ok()
+            .and_then(|v| v.get("results").and_then(|r| r.as_array()).and_then(|a| a.first())
+                .and_then(|m| m.get("repo").and_then(|r| r.as_str()).map(|s| s.to_string())));
+        let Some(repo) = repo else {
+            return ("I couldn't find that model on Hugging Face.".into(), false, "models.search".into());
+        };
+        let files_json = models_files(&repo);
+        let files: Vec<(String, u64)> = serde_json::from_str::<Value>(&files_json).ok()
+            .and_then(|v| v.get("files").and_then(|f| f.as_array()).map(|a| a.iter()
+                .filter_map(|f| Some((
+                    f.get("file")?.as_str()?.to_string(),
+                    f.get("size")?.as_u64().unwrap_or(0),
+                ))).collect()))
+            .unwrap_or_default();
+        // prefer a file whose name matches query tokens (q8_0 > q4_0 > others)
+        let ql = q.to_lowercase();
+        let score = |name: &String| -> i32 {
+            let nl = name.to_lowercase();
+            let mut s = 0;
+            for tok in ql.split_whitespace() {
+                if nl.contains(tok) { s += 2; }
+            }
+            if nl.contains("q8_0") { s += 3; } else if nl.contains("q4_0") { s += 2; }
+            s
+        };
+        let best = files.iter().max_by_key(|(n, _)| score(n));
+        let Some((file, size)) = best else {
+            return (format!("{} has no .gguf files.", repo), false, "models.files".into());
+        };
+        let dl = models_download(&repo, file, *size);
+        return (if dl.contains("\"ok\":true") {
+            format!("Downloading {} from {} ({} MB). Ask me \"status\" any time — I'll load it when it lands.",
+                file, repo, size / 1_000_000)
+        } else {
+            format!("Download couldn't start: {}", json_field(&dl, "error").unwrap_or_default())
+        }, dl.contains("\"ok\":true"), "models.download".into());
+    }
+
+    // ---- load model ----
+    if l.contains("load") && (l.contains("model") || l.contains("gguf") || l.contains("smollm") || l.contains("llama") || l.contains("q8") || l.contains("q4")) {
+        // find the model: explicit path? local name? else search
+        if let Some(p) = clause.split_whitespace().find(|w| w.ends_with(".gguf")) {
+            let r = node::model_sessions::load_model(p);
+            return (if r.contains("\"ok\":true") {
+                format!("Loaded {} ({}). Ready to run.", json_field(&r, "name").unwrap_or_default(),
+                    json_field(&r, "license").unwrap_or_default())
+            } else {
+                format!("Load failed: {}", json_field(&r, "error").unwrap_or_default())
+            }, r.contains("\"ok\":true"), "model.load".into());
+        }
+        if let Some(p) = find_local_model(&l) {
+            let r = node::model_sessions::load_model(&p);
+            return (if r.contains("\"ok\":true") {
+                format!("Found it locally and loaded {} — {}.", json_field(&r, "name").unwrap_or_default(),
+                    json_field(&r, "license").unwrap_or_default())
+            } else {
+                format!("Load failed: {}", json_field(&r, "error").unwrap_or_default())
+            }, r.contains("\"ok\":true"), "model.load".into());
+        }
+        // not local: search and tell options
+        let q: String = l.split_whitespace()
+            .filter(|w| !matches!(*w, "load" | "the" | "model" | "a" | "please" | "can" | "you"))
+            .collect::<Vec<_>>().join(" ");
+        let r = models_search(&q);
+        let repos: Vec<String> = serde_json::from_str::<Value>(&r).ok()
+            .and_then(|v| v.get("results").and_then(|r| r.as_array()).map(|a| a.iter()
+                .filter_map(|m| m.get("repo").and_then(|r| r.as_str()).map(|s| s.to_string()))
+                .take(3).collect()))
+            .unwrap_or_default();
+        if repos.is_empty() {
+            return ("I can't find that one locally or on Hugging Face. Try \"search for <name>\" first.".into(), false, "models.search".into());
+        }
+        return (format!("It's not downloaded yet. Closest on Hugging Face: {}. Say \"download smollm2 q8_0\" and I'll fetch and load it.", repos.join(", ")),
+            true, "models.search".into());
+    }
+
+    // ---- fallback ----
+    ("I didn't quite get that. I can load and unload models, search Hugging Face, pair helpers, connect and split the mesh, run prompts, switch engines, and open tunnels — just say it like you'd say it to a person."
+        .into(), false, String::new())
+}
+
+fn extract_token(s: &str) -> Option<String> {
+    let i = s.find("sm-")?;
+    let t: String = s[i..].chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '-').collect();
+    if t.len() > 5 { Some(t) } else { None }
+}
+
+fn count_matches(hay: &str, needle: &str) -> usize {
+    hay.matches(needle).count()
+}
+
+fn json_field(json: &str, key: &str) -> Option<String> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    match v.get(key)? {
+        Value::String(s) => Some(s.clone()),
+        other => Some(other.to_string().trim_matches('"').to_string()),
+    }
+}
+
+fn json_field_nested(json: &str, key: &str) -> Option<String> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    for k in ["plan", "result"] {
+        if let Some(t) = v.get(k).and_then(|p| p.get(key)).and_then(|t| t.as_str()) {
+            return Some(t.to_string());
+        }
+    }
+    v.get(key).and_then(|t| t.as_str()).map(|s| s.to_string())
+}
+
+/// Look for a .gguf in models/ whose name matches the query words.
+fn find_local_model(query: &str) -> Option<String> {
+    let entries = std::fs::read_dir("models").ok()?;
+    let words: Vec<String> = query.split_whitespace()
+        .filter(|w| *w != "the" && *w != "model" && *w != "a" && w.len() > 1)
+        .map(|w| w.to_lowercase())
+        .collect();
+    let mut best: Option<(usize, String)> = None;
+    for e in entries.flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        if !name.to_lowercase().ends_with(".gguf") { continue; }
+        let nl = name.to_lowercase();
+        let score = words.iter().filter(|w| nl.contains(w.as_str())).count();
+        if score > 0 && best.as_ref().map(|(s, _)| score > *s).unwrap_or(true) {
+            best = Some((score, format!("models/{}", name)));
+        }
+    }
+    best.map(|(_, p)| p)
 }
 
 // ================= inference engines =================

@@ -20,7 +20,11 @@ use protocol::{decode, encode, frame, Caps, Message, Role, ShardAssignment};
 use crate::token;
 
 fn jesc(s: &str) -> String {
-    s.replace('\\', "\\\\").replace('"', "\\\"")
+    s.replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\n', "\\n")
+        .replace('\r', "\\r")
+        .replace('\t', "\\t")
 }
 
 pub fn device_token() -> String {
@@ -804,10 +808,22 @@ pub fn status() -> String {
             })
             .collect();
         let has_model = h.model.lock().unwrap().is_some();
+        let arch = {
+            let m = h.model.lock().unwrap();
+            match m.as_ref() {
+                Some(mm) => format!(
+                    "\"layers\":{},\"d_model\":{},\"heads\":{},\"kv_heads\":{},\"ffn\":{},\"vocab\":{},\"ctx\":{},\"param_bytes\":{}",
+                    mm.cfg.n_layer, mm.cfg.n_embd, mm.cfg.n_head, mm.cfg.n_head_kv,
+                    mm.cfg.n_ffn, mm.cfg.n_vocab, mm.cfg.ctx, mm.param_bytes
+                ),
+                None => "\"layers\":0,\"d_model\":0,\"heads\":0,\"kv_heads\":0,\"ffn\":0,\"vocab\":0,\"ctx\":0,\"param_bytes\":0".into(),
+            }
+        };
+        let load_ms = h.model_load_ms.lock().unwrap();
         let (session, port) = SESSION.lock().unwrap().clone();
         return format!(
             "{{\"ok\":true,\"role\":\"host\",\"session\":\"{}\",\"port\":{port},\"model_loaded\":{has_model},\
-             \"model\":\"{}\",\"license\":\"{}\",\"runs\":{},\"peers\":[{}]}}",
+             \"model\":\"{}\",\"license\":\"{}\",{arch},\"load_ms\":{load_ms},\"runs\":{},\"peers\":[{}]}}",
             jesc(&session),
             jesc(&h.model_name.lock().unwrap()),
             jesc(&h.model_license.lock().unwrap()),
